@@ -1,6 +1,8 @@
 import type { Application } from 'express';
 import {
   PERMISSIONS,
+  hasPermission,
+  leadQualityResponseSchema,
   reportsQuerySchema,
   reportsResponseSchema,
   reportExportParamsSchema,
@@ -9,6 +11,7 @@ import {
 } from '@growspark/shared';
 import { defineRoute } from '../../lib/route-registry.js';
 import { rowsToCsv } from '../../lib/csv.js';
+import { ApiError } from '../../middleware/error-handler.js';
 import * as reportsService from './reports.service.js';
 
 export function registerReportsRoutes(app: Application): void {
@@ -22,6 +25,28 @@ export function registerReportsRoutes(app: Application): void {
       try {
         const data = await reportsService.getReports(req.ctx!, req.validatedQuery as ReportsQuery);
         res.status(200).json(reportsResponseSchema.parse({ data }));
+      } catch (err) {
+        next(err);
+      }
+    },
+  });
+
+  // AI Day 2 UI (D129): lead quality by source from stored scores. A report
+  // (reports:read), shown only where AI is on, so it also needs ai:use. No AI call.
+  defineRoute({
+    app,
+    method: 'get',
+    path: '/api/v1/reports/lead-quality',
+    auth: PERMISSIONS.REPORTS_READ,
+    validate: { query: reportsQuerySchema },
+    handler: async (req, res, next) => {
+      try {
+        const ctx = req.ctx!;
+        if (!hasPermission(ctx.role, PERMISSIONS.AI_USE)) {
+          throw new ApiError(403, 'FORBIDDEN', 'You do not have permission to perform this action.');
+        }
+        const data = await reportsService.getLeadQuality(ctx, req.validatedQuery as ReportsQuery);
+        res.status(200).json(leadQualityResponseSchema.parse({ data }));
       } catch (err) {
         next(err);
       }

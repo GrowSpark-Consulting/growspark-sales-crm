@@ -38,6 +38,9 @@ function leadFixture(overrides: Partial<LeadResponse>): LeadResponse {
     createdAt: "2026-11-20T00:00:00Z",
     updatedAt: "2026-11-20T00:00:00Z",
     conversion: null,
+    score: null,
+    priorityOverride: null,
+    effectivePriority: null,
     ...overrides,
   };
 }

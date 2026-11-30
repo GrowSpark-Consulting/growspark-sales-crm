@@ -1,10 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { Plus, Pencil, Download, Upload } from "lucide-react";
+import { useState } from "react";
+import { Plus, Pencil, Download, Upload, Sparkles, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
-import { LEAD_STATUSES, PRIORITIES, type LeadResponse, type LeadStatus, type Priority } from "@growspark/shared";
+import {
+  LEAD_SCORE_BATCH_MAX,
+  LEAD_SCOREABLE_STATUSES,
+  LEAD_STATUSES,
+  PERMISSIONS,
+  PRIORITIES,
+  LEAD_QUICK_FILTERS,
+  type LeadQuickFilter,
+  type LeadResponse,
+  type LeadStatus,
+  type Priority,
+} from "@growspark/shared";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { SearchInput } from "@/components/ui/search-input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -17,6 +29,14 @@ import { useLeadSources } from "@/hooks/use-lead-sources";
 import { useUserOptions } from "@/hooks/use-user-options";
 import { useListUrlState } from "@/hooks/use-list-url-state";
 import { apiPost } from "@/lib/api-client";
+import { useAiFeature } from "@/hooks/use-ai";
+import { useMe } from "@/hooks/use-me";
+import { AiBadge } from "@/components/ai/ai-badge";
+import { toScoreSummary } from "@/lib/lead-score-presentation";
+import { ScoreBadge } from "@/components/ai/score-badge";
+import { LeadScoreSummaryStrip } from "@/components/ai/lead-score-summary-strip";
+import { BatchScoreDialog, type BatchTarget } from "@/components/ai/batch-score-dialog";
+import { classifyScoreSelection, scoreSelectionItem, type ScoreSelectionItem } from "@/lib/lead-score-presentation";
 import { buildExportHref } from "@/lib/export";
 import { formatDate } from "@/lib/format";
 import { leadStatusBadgeVariant, leadStatusLabel, priorityBadgeVariant, priorityLabel } from "@/lib/lead-presentation";
@@ -32,6 +52,19 @@ export function LeadsPageClient() {
   const sourceId = searchParams.get("sourceId") ?? undefined;
   const ownerId = searchParams.get("ownerId") ?? undefined;
   const priority = searchParams.get("priority") ?? undefined;
+  // AI Day 2: everything score-related is hidden (and its filter ignored) unless lead scoring is available to this user.
+  const scoringOn = useAiFeature("leadScore");
+  const me = useMe();
+  const myPermissions = me.data?.data?.permissions;
+  const canScore = scoringOn && Array.isArray(myPermissions) && myPermissions.includes(PERMISSIONS.LEADS_WRITE);
+  const priorityBand = scoringOn ? (searchParams.get("priorityBand") ?? undefined) : undefined;
+  const quickParam = searchParams.get("quick");
+  const quick = scoringOn && quickParam && (LEAD_QUICK_FILTERS as readonly string[]).includes(quickParam) ? (quickParam as LeadQuickFilter) : undefined;
+  // D132: each selected lead's scored / stale state, kept across pages so the confirmation can count without a request.
+  const [selected, setSelected] = useState<Map<string, ScoreSelectionItem>>(() => new Map());
+  // D124: batch scoring runs in a dialog with progress and results (it replaced the toast-only flow).
+  const [batchTarget, setBatchTarget] = useState<BatchTarget | null>(null);
+  const batchRunning = batchTarget !== null;
   const archived = searchParams.get("archived") === "true";
   const createdFrom = searchParams.get("createdFrom") ?? "";
   const createdTo = searchParams.get("createdTo") ?? "";
@@ -46,6 +79,8 @@ export function LeadsPageClient() {
     sourceId,
     ownerId,
     priority,
+    priorityBand,
+    quick,
     archived,
     createdFrom: createdFrom ? new Date(createdFrom).toISOString() : undefined,
     createdTo: createdTo ? new Date(createdTo).toISOString() : undefined,
@@ -64,11 +99,62 @@ export function LeadsPageClient() {
     sourceId,
     ownerId,
     priority,
+    priorityBand,
+    quick,
     archived,
     createdFrom: createdFrom ? new Date(createdFrom).toISOString() : undefined,
     createdTo: createdTo ? new Date(createdTo).toISOString() : undefined,
     sort: `${sortField}:${sortDirection}`,
   });
+
+  // The summary strip counts the list's other filters; the band and quick filters are what it lets you pick.
+  const summaryQuery = buildExportHref("", {
+    q: q || undefined,
+    status,
+    sourceId,
+    ownerId,
+    priority,
+    archived,
+    createdFrom: createdFrom ? new Date(createdFrom).toISOString() : undefined,
+    createdTo: createdTo ? new Date(createdTo).toISOString() : undefined,
+  }).replace(/^\?/, "");
+
+  const rows = listQuery.data?.data ?? [];
+  const selectableRows = rows.filter((lead) => !lead.archivedAt && (LEAD_SCOREABLE_STATUSES as readonly string[]).includes(lead.status));
+  const allOnPageSelected = selectableRows.length > 0 && selectableRows.every((lead) => selected.has(lead.id));
+
+  function toggleSelected(lead: LeadResponse, checked: boolean) {
+    setSelected((previous) => {
+      const next = new Map(previous);
+      if (checked) next.set(lead.id, scoreSelectionItem(lead));
+      else next.delete(lead.id);
+      return next;
+    });
+  }
+
+  function toggleAllOnPage(checked: boolean) {
+    setSelected((previous) => {
+      const next = new Map(previous);
+      for (const lead of selectableRows) {
+        if (checked) next.set(lead.id, scoreSelectionItem(lead));
+        else next.delete(lead.id);
+      }
+      return next;
+    });
+  }
+
+  /** The selection as of now: rows on this page use their latest data, others what was seen when selected. */
+  function reviewSelection(): ScoreSelectionItem[] {
+    const onPage = new Map(rows.map((lead) => [lead.id, lead]));
+    return [...selected.values()].map((item) => {
+      const lead = onPage.get(item.id);
+      return lead ? scoreSelectionItem(lead) : item;
+    });
+  }
+
+  // D133: every selected lead already has an up-to-date score, so the button says "Rescore (n)". The confirmation still opens.
+  const selection = reviewSelection();
+  const allUpToDate = selection.length > 0 && classifyScoreSelection(selection).unchanged === selection.length;
 
   async function archiveLead(lead: LeadResponse) {
     await apiPost(`/api/v1/leads/${lead.id}/archive`);
@@ -82,7 +168,41 @@ export function LeadsPageClient() {
     void queryClient.invalidateQueries({ queryKey: [LEADS_QUERY_KEY_ROOT] });
   }
 
+  const selectColumn: DataTableColumn<LeadResponse> = {
+    key: "select",
+    header: (
+      <input
+        type="checkbox"
+        className="size-4 accent-primary"
+        aria-label="Select all leads on this page"
+        checked={allOnPageSelected}
+        disabled={selectableRows.length === 0}
+        onChange={(event) => toggleAllOnPage(event.target.checked)}
+      />
+    ),
+    className: "w-10",
+    render: (lead) =>
+      !selectableRows.includes(lead) ? null : (
+        <input
+          type="checkbox"
+          className="size-4 accent-primary"
+          aria-label={`Select ${lead.firstName} ${lead.lastName ?? ""}`.trim()}
+          checked={selected.has(lead.id)}
+          onChange={(event) => toggleSelected(lead, event.target.checked)}
+        />
+      ),
+  };
+
+  const scoreColumn: DataTableColumn<LeadResponse> = {
+    key: "score",
+    header: "Score",
+    sortField: "aiScore",
+    sortable: true,
+    render: (lead) => <ScoreBadge score={toScoreSummary(lead)} />,
+  };
+
   const columns: DataTableColumn<LeadResponse>[] = [
+    ...(canScore ? [selectColumn] : []),
     {
       key: "firstName",
       header: "Name",
@@ -99,6 +219,7 @@ export function LeadsPageClient() {
       sortable: true,
       render: (lead) => <Badge variant={leadStatusBadgeVariant(lead.status)}>{leadStatusLabel(lead.status)}</Badge>,
     },
+    ...(scoringOn ? [scoreColumn] : []),
     {
       key: "source",
       header: "Source",
@@ -159,7 +280,40 @@ export function LeadsPageClient() {
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
+        {canScore && selected.size > 0 && (
+          <span className="flex items-center gap-2 text-sm text-ink-muted">
+            {selected.size} selected
+            <Button type="button" variant="link" size="sm" className="px-0" onClick={() => setSelected(new Map())}>
+              Clear
+            </Button>
+          </span>
+        )}
+        {canScore && selected.size > 0 && (
+          <span
+            title={
+              selected.size > LEAD_SCORE_BATCH_MAX
+                ? `At most ${LEAD_SCORE_BATCH_MAX} leads per run`
+                : allUpToDate
+                  ? "These leads already have an up-to-date score. Rescoring uses one AI call per lead."
+                  : undefined
+            }
+          >
+            <Button
+              type="button"
+              onClick={() => setBatchTarget({ kind: "review", items: selection })}
+              disabled={batchRunning || selected.size > LEAD_SCORE_BATCH_MAX}
+            >
+              {batchRunning ? (
+                <Loader2 className="size-(--icon-md) animate-spin" aria-hidden="true" />
+              ) : (
+                <Sparkles className="size-(--icon-md)" aria-hidden="true" />
+              )}
+              {allUpToDate ? `Rescore (${selected.size})` : `Score with AI (${selected.size})`}
+              <AiBadge />
+            </Button>
+          </span>
+        )}
         <Button asChild variant="outline">
           <a href={exportHref}>
             <Download className="size-(--icon-md)" aria-hidden="true" />
@@ -180,9 +334,22 @@ export function LeadsPageClient() {
         </Button>
       </div>
 
+      <BatchScoreDialog target={batchTarget} onClose={() => setBatchTarget(null)} onConfirm={() => setSelected(new Map())} />
+
+      <LeadScoreSummaryStrip
+        summaryQuery={summaryQuery}
+        band={priorityBand}
+        quick={quick}
+        onBand={(value) => setParams({ priorityBand: value, quick: undefined })}
+        onQuick={(value) => setParams({ quick: value, priorityBand: undefined })}
+        canScore={canScore}
+        onScoreUnscored={(total) => setBatchTarget({ kind: "unscored", total })}
+        running={batchRunning}
+      />
+
       <DataTable
         columns={columns}
-        rows={listQuery.data?.data ?? []}
+        rows={rows}
         rowKey={(lead) => lead.id}
         isLoading={listQuery.isLoading}
         isError={listQuery.isError}

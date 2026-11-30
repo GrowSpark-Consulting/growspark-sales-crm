@@ -216,7 +216,7 @@ there is no path where hiding a button is the actual security control.
 ## AI features
 
 Optional, off by default, and the CRM works the same without them. Plan and
-decisions: `docs/decisions.md` D106–D113.
+decisions: `docs/decisions.md` D106–D131.
 
 **Built so far:** the shared AI foundation and **Draft message with AI** on lead
 and deal pages: an Email | WhatsApp switch, a purpose and tone, an editable draft
@@ -225,9 +225,35 @@ per channel, then Copy / Open in mail / Open WhatsApp / Save as note. The first
 default mail app) and remembers the choice in that browser; a "Change" link
 switches it. Phones and tablets go straight to the device's mail app (D115).
 The CRM never sends anything: you press Send in your own app. The prospect's
-phone number is never sent to the AI (D114). Lead scoring and the
-"Ask AI" assistant are not built yet; `GET /api/v1/ai/status` reports them as
-`false`.
+phone number is never sent to the AI (D114).
+
+**AI lead scoring** (D116–D120): a "Lead score" card on the lead page shows a
+score from 0 to 100, a Hot (70+) / Warm (40–69) / Cold band, 2–4 plain
+reasons, when it was scored, "Indicative, not a guarantee", and a "Rules only"
+tag when AI did not contribute. Score = a rules score computed in our own code
+(weights in one file, `packages/shared/src/lead-score-config.ts`, D121)
+plus an AI adjustment of −15 to +15. If AI is off, busy, slow or returns
+something unusable, the rules score is saved alone and the card says why.
+Unqualified leads are always Cold. Staff can **Set priority** (band plus a
+reason) to override the band, and Clear it. The leads list has a sortable
+Score column, a score filter, checkboxes with "Score with AI" (up to 20 at a
+time) and "Score unscored leads". Scoring only happens when someone clicks;
+never automatically. The AI never sees the lead's name, email, phone or
+location; those are also redacted from the enquiry text and activity notes it
+does see.
+
+The score card (D121–D128) shows an animated gauge with the band zones, a
+one-line headline, how the score was built (rules + AI), one bar per rule, the
+reasons, a recommended next action with Draft message / Log a call / Create
+task buttons, "Boost this score" (what is missing and the points it adds) and a
+"How is this calculated?" drawer. A ScoreBadge with a hover card appears on the
+leads list, the lead header, search results and Today. The leads list has a
+summary strip (donut, quick filters Hot / Needs attention / Going cold / Stale
+score / Not scored, "Score N unscored leads"), and batch scoring runs in a
+dialog with progress, results and Continue. Today has "Hot leads needing
+attention"; Reports has "Lead quality" (bands and average score by source,
+scored leads only). None of these make an extra AI call. The "Ask AI"
+assistant is not built yet; `GET /api/v1/ai/status` reports `assistant: false`.
 
 **Turn it on (API, `apps/api/.env`):** all values are blank in
 `.env.example`; fill in your own. The key stays server-side and is never used
@@ -248,7 +274,18 @@ If the key or model is missing the API still starts; AI endpoints answer
 `POST /follow-up` (`ai:use` plus `leads:read` or `deals:read`; takes
 `channel` `EMAIL` or `WHATSAPP`), `GET /recipient` (which contact details a record
 has), `GET /usage`
-(Admin; shown in Settings → Organisation).
+(Admin; shown in Settings → Organisation), `POST /leads/:id/score` and
+`POST /leads/score-batch` (`{ "leadIds": [...] }` up to 20, or
+`{ "mode": "unscored", "limit": 5 }`; both need `ai:use` plus `leads:write`;
+the batch answer lists each lead's old and new score), `GET /leads/summary`
+(band and quick-filter counts; `ai:use` plus `leads:read`). Outside `/ai`:
+`GET /api/v1/reports/lead-quality` (`reports:read` plus `ai:use`). Outside
+`/ai`: `PUT /api/v1/leads/:id/priority-override` (`leads:write` only, no AI)
+and three leads-list parameters, `sort=aiScore:desc` (unscored last),
+`priorityBand=HOT,WARM,COLD,UNSCORED` (the effective priority: the override if
+set, otherwise the band) and `quick=NEEDS_ATTENTION|GOING_COLD|STALE_SCORE`.
+`GET /api/v1/leads/:id` also returns `scoreDetails` (the rules applied to the
+current details).
 
 **Rules the code follows:** CRM code only talks to our `AiProvider` interface
 (one file imports Google's SDK); the model only sees fields a context builder

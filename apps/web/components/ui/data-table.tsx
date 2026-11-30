@@ -9,7 +9,8 @@ import { Button } from "@/components/ui/button";
 
 export interface DataTableColumn<T> {
   key: string;
-  header: string;
+  /** Usually text; a node (e.g. a select-all checkbox) for a column that is not sortable. */
+  header: React.ReactNode;
   /** Sort field sent to the server; defaults to `key` when omitted. */
   sortField?: string;
   sortable?: boolean;

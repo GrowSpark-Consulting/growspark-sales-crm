@@ -153,6 +153,27 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* AI lead scoring (D121): the primary "Score with AI" button gets a soft,
+   theme-aware glow (design tokens only, so light and dark both repaint), and
+   a scoring card shimmers while it waits. The reduced-motion rule below
+   stops the shimmer's movement. */
+.gs-ai-button {
+  background-image: linear-gradient(135deg, var(--primary), color-mix(in srgb, var(--primary) 70%, var(--accent)));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent), 0 4px 14px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.gs-ai-button:hover:not(:disabled) {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent), 0 6px 18px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.gs-shimmer {
+  background: linear-gradient(100deg, transparent 20%, color-mix(in srgb, var(--surface-hover) 85%, transparent) 50%, transparent 80%);
+  background-size: 200% 100%;
+  animation: gs-shimmer 1.4s linear infinite;
+}
+@keyframes gs-shimmer {
+  from { background-position: 150% 0; }
+  to { background-position: -50% 0; }
+}
+
 /* §7 Motion: respect prefers-reduced-motion everywhere, not just on
    shadcn's own .shimmer utility (which already handles itself). */
 @media (prefers-reduced-motion: reduce) {

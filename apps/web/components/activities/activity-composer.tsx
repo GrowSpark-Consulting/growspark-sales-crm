@@ -24,11 +24,24 @@ const ownerField: Record<TimelineOwner, "leadId" | "contactId" | "companyId" | "
   leads: "leadId", contacts: "contactId", companies: "companyId", deals: "dealId",
 };
 
-export function ActivityComposer({ owner, recordId, onCreated }: { owner: TimelineOwner; recordId: string; onCreated?: () => void }) {
+export function ActivityComposer({
+  owner,
+  recordId,
+  onCreated,
+  initialType = "TASK",
+  initialSubject = "",
+}: {
+  owner: TimelineOwner;
+  recordId: string;
+  onCreated?: () => void;
+  /** Prefill (D126: the lead score card's "Log a call" / "Create task"). */
+  initialType?: ActivityType;
+  initialSubject?: string;
+}) {
   const queryClient = useQueryClient();
   const me = useMe().data?.data.user.id;
-  const [type, setType] = useState<ActivityType>("TASK");
-  const [subject, setSubject] = useState("");
+  const [type, setType] = useState<ActivityType>(initialType);
+  const [subject, setSubject] = useState(initialSubject);
   const [description, setDescription] = useState("");
   const [dueAt, setDueAt] = useState("");
   const [startAt, setStartAt] = useState("");

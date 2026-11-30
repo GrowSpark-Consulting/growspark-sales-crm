@@ -2029,6 +2029,25 @@ skipping D3/D5, presumably reserved in the user's own roadmap).
 - D104 — "Enquiries" renamed "Form submissions" in UI text and web route only (308 redirect); DB/API/permission keys/stored values/intake endpoint unchanged
 - D105 — Shared `StatusButtonGroup`: spinner + disabled group while saving, selected current status, success toast, hover/active/focus styles on every status-change button group
 - D90 — Notifications built: service, four endpoints (org + user scoped), triggers after commit (best-effort), task reminders on load (dedupe keys, 50 cap), bell polling 60 s paused when hidden, Render free-tier effect, PRD 5.8/5.11 gaps reported
+- D106–D115 — AI integration foundation and Day 1 (Gemini behind `AiProvider`, fictional data only, `ai:use`, metadata-only usage log and limits, "Draft message with AI" with Email/WhatsApp and the one-time mail chooser)
+- D116 — AI Day 2: lead scoring = rules (one config file) + AI adjustment ±15, rules-only fallback; company size → budget/timeline, no catalogue exists, Unqualified capped at 39, converted/archived not scored
+- D117 — Saving a score or a priority keeps the lead's `updatedAt`; `scoreStale` on `GET /leads/:id`
+- D118 — Priority override (`PUT /leads/:id/priority-override`, reason required), effective priority, `priorityBand` filter (not `priority`), `sort=aiScore` unscored last; migration `20261130120000_add_lead_ai_score`
+- D119 — What the scoring model sees (presence flags, redacted enquiry and notes; never name/email/phone/location) and batch rules (max 20, `remaining`, stops on our limit and on Gemini's 429)
+- D120 — Lead score card, list Score column/filter/checkboxes/bulk scoring; all hidden without AI or `ai:use`
+- D121 — Lead scoring UI upgrade: weights file moved to `packages/shared/src/lead-score-config.ts` (API re-exports), band colours Hot clay / Warm ochre / Cold slate, gauge, shimmer, undo; the "override not shown" report was the older Low/Medium/High field
+- D122 — `scoreDetails` on GET /leads/:id (factors, rulePointsNow, lastActivityAt, boost), computed on read
+- D123 — `GET /ai/leads/summary` and the `quick=` list filter (Needs attention, Going cold, Stale score — the last one via `$queryRaw`)
+- D124 — Batch dialog: steps of 5, per-lead `results`, `limit` for unscored mode, Continue after a limit stop
+- D125 — ScoreBadge with hover card on list, lead header, search (static) and Today; badge data rides on search/Today responses; deals have no lead references
+- D126 — Deterministic headline and recommended next action; composer/draft panel prefill props
+- D127 — "Boost this score" from the rules (no invented "+5 for a planned activity")
+- D128 — "How is this calculated?" drawer from the shared config
+- D129 — `GET /reports/lead-quality` and the Reports panel (scored leads only, no CSV)
+- D130 — Scoring temperature 0
+- D131 — Today "Hot leads needing attention"; Ctrl+K page actions not done (no mechanism)
+- D132 — One "Not scored" rule (open incl. Unqualified, not archived, no score, no priority) for chip, donut, filter, button and batch; neutral "Converted" donut part; bulk "Score with AI" confirmation with "Skip leads already scored and unchanged"; `scoreStale` on list rows
+- D133 — Leads summary strip as one compact card: legend pills are the band filters, only three quick-filter chips, Score button in the header (disabled at 0), same-size skeleton; bulk button says "Rescore (n)" when all selected are up to date
 
 ## 10. Gotchas and lessons learned
 
@@ -2518,6 +2537,8 @@ skipping D3/D5, presumably reserved in the user's own roadmap).
 
 ## 14. Open questions and unverified items
 
+- **The lead scoring UI upgrade (D121–D133) has not been clicked through in a browser either**: gauge animation and glow, hover cards (Radix HoverCard inside table rows), the donut, the batch dialog, the drawer, both themes and narrow widths are unit/component-tested only. No migration; no new dependency.
+- **AI Day 2 (lead scoring, D116–D120) has not been clicked through in a browser, and no real Gemini call has scored a lead.** Migration `20261130120000_add_lead_ai_score` is applied to `crm_test` only: `crm_dev` needs `pnpm db:migrate`, staging needs `pnpm staging:migrate` before the push (the new API selects the new columns). Unverified: the real model's adjustments and reasons on fictional leads, the score card and Set priority dialog in both themes, the list's checkbox column and toasts, and how a 20-lead batch behaves against the free tier's ~15 requests a minute.
 - **Day 7 (D101–D105) has not been clicked through in a browser** (`docs/MANUAL-TEST-DAY7.md`). Specifically unverified: how the quotation form's totals box, the Tax inclusive/exclusive control and the new PDF GST column look and print; that the status buttons' spinner/focus ring render as intended in both themes; and (D105) whether ordinary `Button`s really show no keyboard focus ring because of `outline-none`.
 - **Migration `20261127100000_quotation_per_line_gst` has been applied to `crm_test` only.** `crm_dev` needs `pnpm db:migrate`; staging needs `pnpm staging:migrate`, run together with the API deploy (the old API selects the dropped columns). A multi-line quotation made before the change can show line values that differ from its stored totals by a paisa (D102); the stored totals are kept as issued.
 - **Day 6b (D97–D100) has not been clicked through in a browser.** In
@@ -3958,3 +3979,164 @@ log just records that a session happened and what it covered.
 - **Not verified**: nothing was clicked in a real browser. That covers the chooser
   dialog stacked on the side panel, real Gmail/Outlook tabs opening, and the
   touch path on a phone. Nothing committed or pushed.
+
+### 2026-11-30 (AI integration, Day 2) — AI lead scoring (D116–D120)
+
+- **Rules for the session** (from the user): build only Day 2 of the "AI
+  Integration — Implementation Plan" PDF; never commit or push; nothing run
+  against staging; real env files neither read nor edited; no package
+  installed; the migration applied to `crm_test` only; fake provider only in
+  tests. Followed. (The migration was applied with `prisma migrate deploy` and
+  `DATABASE_URL` set inline to the documented local `crm_test` URL from
+  `.env.example`, not by reading `.env`.)
+- **Built (API)**: `modules/ai/leadScore/` (`scoring-config.ts`, the single
+  weights file; `rules.ts`, pure rules, bands, clamping, rules-only reasons;
+  `prompt.ts`; `lead-score.service.ts`, single and batch scoring through the
+  existing `runAiCall` limits and usage log), `modules/ai/context/lead-score-context.ts`
+  (whitelisted facts; redaction of name, email, phone and captured location
+  values from the enquiry and activity notes), two routes
+  (`POST /api/v1/ai/leads/:id/score`, `POST /api/v1/ai/leads/score-batch`, both
+  `ai:use` + `leads:write`), `PUT /api/v1/leads/:id/priority-override`
+  (`leads:write`), lead responses gain `score`, `priorityOverride`,
+  `effectivePriority` (and `scoreStale` on the detail endpoint), the leads list
+  gains `sort=aiScore` and `priorityBand=`; `leadScore` status flag on. Audit
+  rows `lead.scored`, `lead.priority_override_set|cleared`. The fake provider
+  now answers unscripted score calls with a valid score.
+- **Built (shared/web)**: `packages/shared/src/lead-score.ts`;
+  `components/ai/lead-score-card.tsx` (card + Set priority dialog) on the lead
+  page; Score column, score filter, row checkboxes, "Score with AI (n)" and
+  "Score unscored leads" on the leads list; `lib/lead-score-presentation.ts`;
+  `DataTableColumn.header` accepts a node.
+- **Migration**: `20261130120000_add_lead_ai_score` (two enums, twelve
+  nullable `leads` columns, an index, a foreign key, three CHECKs), applied to
+  `crm_test` only. SCHEMA-SUMMARY updated.
+- **Differences from the plan** (all in D116–D120): company size does not exist,
+  its 5 points go to budget or timeline; no catalogue exists, so none is sent;
+  Unqualified is capped at 39; converted/archived leads are not scored; the
+  list filter is `priorityBand` because `priority` is taken; the batch response
+  adds `remaining` and stops on Gemini's 429 as well as our own limit; a reason
+  is required to set an override; score and override writes keep `updatedAt`;
+  the stretch "Hot leads with no next activity" list was not built.
+- **Verification**: `pnpm typecheck` clean; `pnpm lint` 0 errors (the same 3
+  warnings in unrelated files); apps/api **850/850** (787 + 63 new: 21 rules
+  unit tests, 42 endpoint tests), apps/web **298/298** (274 + 24 new). No new
+  dependency. Run one at a time (never two API suites against `crm_test`).
+- **Not verified**: no browser pass and no real Gemini call (see §14).
+- **Still the user's**: `pnpm db:migrate` (crm_dev), browser pass with the real
+  key on fictional leads, then `pnpm staging:migrate`, commit, push, check
+  staging. Nothing committed or pushed.
+
+### 2026-11-30 (AI integration, Day 2 UI upgrade) — lead scoring look and feel (D121–D131)
+
+- **Rules for the session** (from the user): do not change the scoring rules,
+  weights, bands, privacy, limits or schema; no migration, no dependency, no
+  extra AI call; no commit or push; nothing on staging; no `.env` read or
+  edited; fake provider only. Followed.
+- **Part A**: redesigned score card (gauge with zones, count-up, Hot glow,
+  headline, how-it-was-built strip, factor bars, tinted reasons, quiet footer,
+  override row with "by you", primary AI button with glow, shimmer while
+  scoring, Scored state, segmented Set priority with Undo toasts, empty /
+  converted / archived states); `ScoreBadge` with hover card on the leads list,
+  lead header, search (static) and Today; leads list summary strip (donut,
+  chips, "Score N unscored leads"). API: `scoreDetails` on GET /leads/:id,
+  `GET /ai/leads/summary`, `quick=` filter, badge data on search and Today.
+- **Part B**: recommended next action with Draft message / Log a call /
+  Create task; "Boost this score"; "How is this calculated?" drawer. Small
+  additive props on `ActivityComposer` and `DraftMessageWithAi`.
+- **Part C**: batch dialog (steps of 5, progress, per-band counts, old → new,
+  Continue); Today "Hot leads needing attention"; Reports "Lead quality"
+  (`GET /reports/lead-quality`); scoring temperature 0.
+- **Moved**: the weights file to `packages/shared/src/lead-score-config.ts`
+  (values unchanged; the API's `scoring-config.ts` re-exports it).
+- **Override report**: the header's "High" was the older Low/Medium/High field;
+  the override flow works (new end-to-end component test). The dialog now says
+  the two are separate and the header shows the ScoreBadge.
+- **Not done**: Ctrl+K page actions (the search has no action mechanism); deals
+  and pipeline have no lead references to badge; no CSV for Lead quality.
+- **Bugs found by tests while building**: the summary strip crashed on an
+  unexpected summary response (now hides itself); the Hot leads card crashed the
+  whole Today page when `/auth/me` had an unexpected shape (now guarded).
+- **Verification**: `pnpm typecheck` clean; `pnpm lint` 0 errors (the same 3
+  old warnings); apps/api **873/873** (850 + 23 new), apps/web **367/367**
+  (298 + 69 new, after replacing the Day 2 card tests with the new ones).
+- **Not verified**: no browser pass (see §14). Nothing committed or pushed.
+
+### 2026-11-30 (AI integration, lead scoring fix) — "Not scored" count and bulk scoring confirmation (D132)
+
+- **Rules for the session** (from the user): only this fix; no commit or push;
+  nothing on staging; no migration; no `.env` read or edited; no package
+  installed; fake provider only. Followed.
+- **Bug**: 10 leads (3 converted, 3 scored, 4 open unscored: New "=1+1",
+  Unqualified, 2 Qualified) showed "Score 3 unscored leads" and "Not scored 7".
+- **Root cause**: three separate "unscored" rules. The button count and the
+  batch "unscored" mode both used `status in (NEW, CONTACTED, QUALIFIED)`, so
+  the Unqualified lead was left out (D119 did that on purpose); the "Not scored"
+  band had no status or archive condition, so converted leads counted. The "=1+1"
+  lead was not excluded.
+- **Fixed**: one rule (`LEAD_SCOREABLE_STATUSES` in shared, `NOT_SCORED_WHERE` in
+  the leads service) used by the band filter, the summary, the button count and
+  the batch; a priority-only lead (no score) counts in its band and is not
+  picked by the bulk run. Summary gains `bands.CONVERTED`, shown as a neutral,
+  non-filter "Converted" donut part. Result for the example: Not scored **4**,
+  Converted **3**, Hot/Warm/Cold 3, "Score **4** unscored leads", the batch
+  scores those 4 (Unqualified as Cold, capped at 39).
+- **Bulk "Score with AI (n)"**: now opens a confirmation in the existing batch
+  dialog (new / stale / already scored and unchanged; "Skip leads already scored
+  and unchanged", ticked; "This will use N AI calls"; confirm disabled when
+  nothing is left). No new endpoint: list rows now carry `scoreStale`.
+- **Files**: shared `lead-score.ts`, `leads.ts`, `index.ts`; API
+  `leads/leads.service.ts`, `ai/leadScore/lead-score.service.ts`; web
+  `lib/lead-score-presentation.ts`, `components/ai/score-distribution.tsx`,
+  `components/ai/lead-score-summary-strip.tsx`, `components/ai/batch-score-dialog.tsx`,
+  `components/leads/leads-page-client.tsx`; tests: new
+  `apps/api/tests/ai/lead-score-unscored.test.ts` (6) and
+  `apps/web/tests/components/lead-score-unscored.test.tsx` (11); four older API
+  tests and one web test updated for the new rule and the confirmation step.
+- **Fail before**: with the old rules temporarily restored, 5 of the 6 new API
+  tests failed (the sixth, stepping with `limit` reaches the button count, guards
+  against the two drifting apart and passed on the old code too, since both used
+  the same wrong rule). The new web tests need the new step and exports.
+- **Verification**: `pnpm typecheck` clean; `pnpm lint` 0 errors (the same 3 old
+  warnings); apps/api **879/879** (873 + 6), apps/web **378/378** (367 + 11).
+- **Not verified**: no browser pass. README not changed (it still describes the
+  buttons correctly at its level of detail). Nothing committed or pushed.
+
+### 2026-11-30 (AI integration, lead scoring polish) — summary strip redesign and "Rescore (n)" (D133)
+
+- **Rules for the session** (from the user): UI only; no API, scoring or
+  database change; no commit or push; nothing on staging; no migration; no
+  `.env` read or edited; no package installed; fake provider only. Followed.
+- **Built**: the leads summary strip is one card: header (title + "Score N
+  unscored leads", disabled at 0 with "Everything that can be scored has a
+  score"), donut + two-column legend pills that are the band filters (Converted
+  muted, not a filter, always listed), "Quick filters" with only Needs
+  attention / Going cold / Stale score, and a same-size loading skeleton. The
+  bulk button reads "Rescore (n)" with an explanation when every selected lead
+  is scored and unchanged; the confirmation still opens.
+- **Files**: `apps/web/components/ai/lead-score-summary-strip.tsx`,
+  `apps/web/components/ai/score-distribution.tsx`,
+  `apps/web/components/leads/leads-page-client.tsx`; tests: new
+  `apps/web/tests/components/lead-score-summary-strip.test.tsx` (11), updated
+  `lead-score.test.tsx` (3) and `lead-score-unscored.test.tsx` (2).
+- **Verification**: `pnpm typecheck` clean; `pnpm lint` 0 errors (the same 3 old
+  warnings); apps/web **389/389** (378 + 11). apps/api not re-run (no API or
+  shared file changed; 879/879 earlier today).
+- **Not verified**: no browser pass (light/dark, narrow widths, tooltips).
+  Nothing committed or pushed.
+
+### 2026-12-01 (AI integration, lead scoring polish) — "Rescore (n)" starts unticked (D133 amended)
+
+- **Rules for the session** (from the user): this change only; no commit or
+  push; nothing on staging; no migration; no `.env` read or edited; no package
+  installed. Followed.
+- **Changed**: in the bulk score confirmation, when every selected lead is
+  already scored and unchanged, "Skip leads already scored and unchanged" starts
+  unticked and the dialog says the leads will be re-scored and how many AI calls
+  that uses. Mixed selections start ticked as before.
+- **Files**: `apps/web/components/ai/batch-score-dialog.tsx`; tests in
+  `apps/web/tests/components/lead-score-unscored.test.tsx` (one test replaced,
+  three added: all up to date, singular wording, ticked by hand, a mix) and
+  `lead-score-summary-strip.test.tsx` (the Rescore flow).
+- **Verification**: `pnpm typecheck` clean; `pnpm lint` 0 errors (the same 3 old
+  warnings); apps/web **392/392** (389 + 3). apps/api not re-run (no API change).
+- **Not verified**: no browser pass. Nothing committed or pushed.

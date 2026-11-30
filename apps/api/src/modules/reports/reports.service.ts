@@ -1,4 +1,4 @@
-import { QUOTATION_STATUSES, type ReportKey, type ReportsData, type ReportsQuery } from '@growspark/shared';
+import { QUOTATION_STATUSES, type LeadQualityResponse, type ReportKey, type ReportsData, type ReportsQuery } from '@growspark/shared';
 import { prisma } from '../../db/prisma.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { scoped } from '../../lib/scoped.js';
@@ -152,6 +152,42 @@ async function overdueTasks({ ctx, range, ownerId, now }: ReportContext): Promis
 async function reportContext(ctx: RequestContext, query: ReportsQuery, now: Date): Promise<ReportContext> {
   const range = await resolveReportingRange(ctx, query, now);
   return { ctx, range, ownerId: query.scope === 'mine' ? ctx.userId : undefined, now };
+}
+
+/**
+ * Lead quality (AI Day 2 UI, D129): the stored score bands and average score
+ * per lead source, for leads created in the range (archived excluded, "Mine"
+ * by lead owner, as the Lead sources report). Scored leads only; the number of
+ * unscored leads in the same range is returned so the page can say so. Uses
+ * the score's own band, not a staff override. No AI call.
+ */
+export async function getLeadQuality(ctx: RequestContext, query: ReportsQuery, now = new Date()): Promise<LeadQualityResponse['data']> {
+  const { range, ownerId } = await reportContext(ctx, query, now);
+  const owner = ownerSql(Prisma.sql`l.owner_id`, ownerId);
+  const inRange = Prisma.sql`l.organization_id = ${ctx.orgId}::uuid AND l.archived_at IS NULL
+    AND l.created_at >= ${range.from} AND l.created_at < ${range.to} ${owner}`;
+  const [rows, totals] = await Promise.all([
+    prisma.$queryRaw<{ sourceId: string; sourceName: string; scored: number; hot: number; warm: number; cold: number; averageScore: string }[]>`
+      SELECT l.source_id AS "sourceId", s.name AS "sourceName", COUNT(*)::int AS scored,
+        COUNT(*) FILTER (WHERE l.ai_score_band = 'HOT'::lead_score_band)::int AS hot,
+        COUNT(*) FILTER (WHERE l.ai_score_band = 'WARM'::lead_score_band)::int AS warm,
+        COUNT(*) FILTER (WHERE l.ai_score_band = 'COLD'::lead_score_band)::int AS cold,
+        ROUND(AVG(l.ai_score)::numeric, 1)::text AS "averageScore"
+      FROM leads l JOIN lead_sources s ON s.id = l.source_id AND s.organization_id = l.organization_id
+      WHERE ${inRange} AND l.ai_score IS NOT NULL
+      GROUP BY l.source_id, s.name ORDER BY scored DESC, s.name
+    `,
+    prisma.$queryRaw<{ scored: number; hot: number; warm: number; cold: number; averageScore: string | null; unscored: number }[]>`
+      SELECT COUNT(*) FILTER (WHERE l.ai_score IS NOT NULL)::int AS scored,
+        COUNT(*) FILTER (WHERE l.ai_score_band = 'HOT'::lead_score_band)::int AS hot,
+        COUNT(*) FILTER (WHERE l.ai_score_band = 'WARM'::lead_score_band)::int AS warm,
+        COUNT(*) FILTER (WHERE l.ai_score_band = 'COLD'::lead_score_band)::int AS cold,
+        ROUND(AVG(l.ai_score)::numeric, 1)::text AS "averageScore",
+        COUNT(*) FILTER (WHERE l.ai_score IS NULL)::int AS unscored
+      FROM leads l WHERE ${inRange}
+    `,
+  ]);
+  return { range: { from: range.fromKey, to: range.toKey }, scope: query.scope, rows, totals: totals[0]! };
 }
 
 export async function getReports(ctx: RequestContext, query: ReportsQuery, now = new Date()): Promise<ReportsData> {

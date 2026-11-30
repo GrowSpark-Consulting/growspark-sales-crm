@@ -113,7 +113,16 @@ const emptyChannel = (channel: FollowUpChannel): ChannelState => ({
  * note. The CRM never sends anything (D108). Renders nothing unless AI is on,
  * the follow-up feature has shipped and the user holds `ai:use`.
  */
-export function DraftMessageWithAi({ recordType, recordId }: { recordType: FollowUpRecordType; recordId: string }) {
+export function DraftMessageWithAi({
+  recordType,
+  recordId,
+  trigger,
+}: {
+  recordType: FollowUpRecordType;
+  recordId: string;
+  /** Replaces the default button (D126: a shortcut elsewhere opens the same panel). */
+  trigger?: (open: () => void) => React.ReactNode;
+}) {
   const available = useAiFeature("followUp");
   const me = useMe();
   const queryClient = useQueryClient();
@@ -252,11 +261,15 @@ export function DraftMessageWithAi({ recordType, recordId }: { recordType: Follo
 
   return (
     <>
-      <Button variant="outline" size="sm" onClick={openPanel}>
-        <Sparkles className="size-(--icon-md)" aria-hidden="true" />
-        Draft message with AI
-        <AiBadge />
-      </Button>
+      {trigger ? (
+        trigger(openPanel)
+      ) : (
+        <Button variant="outline" size="sm" onClick={openPanel}>
+          <Sparkles className="size-(--icon-md)" aria-hidden="true" />
+          Draft message with AI
+          <AiBadge />
+        </Button>
+      )}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="top-0 right-0 left-auto h-full max-h-none w-full max-w-lg translate-x-0 translate-y-0 content-start overflow-y-auto rounded-none sm:max-w-lg">
           <DialogHeader>

@@ -4950,3 +4950,448 @@ found confusing. Web only; no API, prompt, permission or database change.
   tab with `rel="noopener noreferrer"`. The over-about-2,000-characters "use Copy"
   hint is kept; it checks the saved provider, all three while none is saved, or
   `mailto:` only on a touch device.
+
+## D116 — AI Day 2: lead scoring built; the rules and where they differ from the plan (2026-11-30)
+
+Builds D109/D110 as the "AI Integration — Implementation Plan" PDF's Day 2
+section describes. Where the code differs, it is listed here.
+
+- **Score** = rules score (0–100, our code) + AI adjustment (integer −15..+15,
+  validated with Zod), clamped to 0–100. Bands: Hot 70–100, Warm 40–69, Cold
+  0–39. Every weight and threshold is in **one file**,
+  `apps/api/src/modules/ai/leadScore/scoring-config.ts`; the rules themselves
+  (`rules.ts`) are pure and unit-tested (`tests/ai/lead-score-rules.test.ts`,
+  including a test that the six group maximums add up to 100).
+- **Rules as built**: contact (email 5, phone 5, job title 5); company (company
+  name 5, website or industry 5, **budget or purchase timeline 5**); enquiry
+  (the lead's `requirement` plus its `notes`, trimmed: 200+ characters 20,
+  50–199 10, fewer 0); source (Website 15, Referral 15, Manual 10, **Import** 5,
+  any other 5, matched on the source name, case-insensitive; "Import" is the
+  seeded CSV import source); engagement (most recent activity, created **or
+  completed**, within 7 days 15 or 30 days 8, plus 10 for any CALL or MEETING
+  marked done); status (Qualified 10, Contacted 5, New 3, Unqualified 0).
+- **Differences from the plan:**
+  - *Company size* does not exist on leads. Its 5 points go to "budget or
+    purchase timeline given", the nearest business signal the lead has. Change
+    it in the config file if you prefer something else.
+  - *Catalogue names* are not sent: the CRM has no product or service
+    catalogue (D87 lists it as future work). The model judges fit from the
+    enquiry alone; the organisation's name is sent for context. When a
+    catalogue exists, the context builder is the one place to add it.
+  - *Unqualified* is always Cold (plan), and its score is also **capped at 39**
+    so the number and the band agree and sorting by score stays sensible. Its
+    first reason always reads "Marked Unqualified, so the priority is Cold".
+  - *Converted and archived leads are not scored* (409). A batch skips them.
+- **Never fails because of AI.** AI off (`AI_DISABLED`), our own limit
+  (`AI_RATE_LIMITED`), Gemini's 429, a timeout, a provider error or bad output
+  all save the rules score alone (`method: RULES_ONLY`, adjustment null, 2–4
+  reasons generated from the rules) and the response's `aiError` says why. The
+  card shows that reason in plain words.
+- **Usage and limits**: every AI call goes through the existing `runAiCall`
+  (limits checked from `ai_usage_logs` first, one metadata-only row per call,
+  feature `LEAD_SCORE`, record type `lead`). AI off means no call and no row.
+- **Audit**: `lead.scored` with `{ aiScore, aiScoreBand, aiScoreMethod }`,
+  written in the same transaction as the score. The AI call itself happens
+  before the transaction (no transaction is held open during a network call).
+- **Feature flag**: `GET /api/v1/ai/status` now reports `leadScore: true`
+  whenever AI is available.
+- **Fake provider**: an unscripted call now gets a schema-valid default for
+  whichever feature asked (the old draft default, or a fixed lead-score answer),
+  as the plan's "fixed, schema-valid outputs per feature" describes.
+
+## D117 — AI Day 2: saving a score or a priority keeps the lead's `updatedAt`; "Details changed since last score" (2026-11-30)
+
+- Writing a score or a priority override sets `updatedAt` back to its previous
+  value in the same update. Neither is an edit of the lead's details, and
+  without this the "changed since last score" hint could never work (the
+  score write itself would always look like a change).
+- `GET /api/v1/leads/:id` returns `scoreStale: true` when the lead's
+  `updatedAt` (any field edit or status change) or any of its activities'
+  `updatedAt` (added, edited, completed) is later than `aiScoredAt`. List rows
+  do not carry it (it would cost a query per lead).
+- Side effect to know about: sorting by "updated" does not move a lead when it
+  is only scored or overridden.
+
+## D118 — AI Day 2: staff priority override, effective priority, list sort and filter (2026-11-30)
+
+- New columns on `leads` exactly as the plan lists (`ai_score`, `ai_score_band`,
+  `ai_score_rule_points`, `ai_score_adjustment`, `ai_score_reasons`,
+  `ai_score_method`, `ai_score_model`, `ai_scored_at`, `priority_override`,
+  `priority_override_reason`, `priority_override_by_id`, `priority_override_at`),
+  two enums, an `(organization_id, ai_score)` index, a foreign key to `users`
+  and three hand-written CHECKs. Migration `20261130120000_add_lead_ai_score`,
+  additive; applied to `crm_test` only.
+- `PUT /api/v1/leads/:id/priority-override` with `{ band, reason }` or
+  `{ band: null }`. Needs `leads:write` only (no AI, so not `ai:use`). **A
+  reason is required when setting** (1–200 characters after trimming) so the
+  team can see why; the plan's example always includes one. Archived leads →
+  409. Clearing when nothing is set is a no-op without an audit row. Audit:
+  `lead.priority_override_set` / `lead.priority_override_cleared` with the new
+  and previous band, the score's band and the reason (keys added to the audit
+  metadata allowlist).
+- **Effective priority** = override if set, otherwise the score's band
+  (`effectivePriority` in `packages/shared`). Every lead response carries
+  `score`, `priorityOverride` (with the setter's name) and `effectivePriority`.
+- **The list filter is `priorityBand`, not `priority`** (as the plan wrote):
+  leads already have an older `priority` field (Low/Medium/High) and
+  `?priority=` already filters it. `?priorityBand=HOT,WARM,COLD,UNSCORED`
+  filters on the effective priority; UNSCORED means no score and no override.
+  It also applies to the CSV export, which shares the same filter code.
+- `sort=aiScore:asc|desc` sorts by the score with unscored leads last in both
+  directions (Postgres `NULLS LAST`), newest first within equal scores.
+- The existing Low/Medium/High `priority` field is untouched and unrelated.
+
+## D119 — AI Day 2: what the model sees, and batch scoring (2026-11-30)
+
+- **Sent**: presence flags (email, phone, company name, website, budget,
+  timeline), job title, industry, source, status, activity counts by type, the
+  last activity date, completed calls/meetings, the rules breakdown, the
+  enquiry (lead `requirement`, up to 2,000 characters) and the last 5 activity
+  notes (300 characters each, only for users holding `activities:read`), both
+  inside `<untrusted_enquiry>` tags. The system prompt forbids using any
+  personal trait and says the tagged text is data, not instructions.
+- **Never sent (D110)**: name, email, phone, location, company name, website,
+  owner, the lead's own `notes` text, captured form fields. Because the enquiry
+  and notes are free text that can still mention the person, the context
+  builder **redacts** from them: the lead's first and last name (whole words),
+  its email and phone (including the 10-digit national part), anything shaped
+  like an email or a phone number (7+ digits; dates such as 2026-12-01 are
+  kept), and any location value in the lead's captured form fields (keys such
+  as city, state, address, pincode). Places named in free text that the CRM
+  does not hold as data cannot be recognised; they are covered only by the
+  prompt rule. Side effect: a 7+ digit amount written without separators
+  (for example 5000000) is also redacted.
+- **Batch** `POST /api/v1/ai/leads/score-batch`: `{ leadIds }` (1–20, duplicates
+  ignored) or `{ mode: "unscored" }` (the 20 newest unscored, non-archived leads
+  with status New, Contacted or Qualified; Unqualified are left out because they
+  are always Cold). One lead at a time. The response is the plan's
+  `{ scored, rulesOnly, skipped, stoppedByLimit }` plus **`remaining`** (leads
+  not reached). `scored` counts every saved score and `rulesOnly` is the part of
+  it without AI. Missing (including other organisations'), archived and
+  converted leads are `skipped`.
+- **What stops a batch**: our own limit (`AI_RATE_LIMITED`) **and** Gemini's own
+  429 (`AI_PROVIDER_BUSY`). The free tier allows about 15 requests a minute, so a
+  20-lead run can hit it; carrying on would only fail the rest. The lead that hit
+  the limit is left unchanged so a later run can score it with AI. Other AI
+  failures in a batch fall back to rules only for that lead and the run goes on.
+- A single `POST /api/v1/ai/leads/:id/score` never stops: it always saves (AI or
+  rules only), even when our own limit is reached.
+
+## D120 — AI Day 2: the screens (2026-11-30)
+
+- **Lead page**: a "Lead score" card at the top of Overview: score, band chip,
+  "Indicative, not a guarantee", reasons with + / − markers, "Scored 2 days
+  ago", "Rules only" tag, "AI-generated, please review" (AI scores only), a
+  quiet "Details changed since last score" next to Rescore, and when overridden
+  "Priority set to Warm by (name) (score said Hot)" plus the reason and a Clear
+  button. **Set priority** opens a small dialog (Hot / Warm / Cold and a
+  required reason, 200 characters).
+- **Leads list**: a sortable Score column (number, effective band chip, a pin
+  icon with a tooltip when staff set the priority), an "Any score / Hot / Warm /
+  Cold / Not scored" filter, row checkboxes (not on archived or converted
+  leads) with "Score with AI (n)" (disabled above 20) and "Score unscored
+  leads". Results come back as one toast; a run stopped by a limit is a warning.
+- **Hidden entirely** (card, column, filter, checkboxes, buttons) when AI is
+  off, lead scoring is not live or the user lacks `ai:use`, as instructed. That
+  includes the priority override, although its API does not need AI. Buttons
+  also need `leads:write`.
+- Band colours, used sparingly: Hot = accent, Warm = info, Cold = neutral; the
+  chip always shows the word.
+- No new dependency: checkboxes are native inputs; `DataTableColumn.header` now
+  accepts a React node (for the select-all checkbox).
+- Not built (plan's stretch item): "Hot leads with no next activity" on Today.
+
+## D121 — AI Day 2 UI upgrade: scope, the shared config, band colours (2026-11-30)
+
+A look-and-feel upgrade of lead scoring (D116–D120). **Unchanged**: the
+scoring rules and weights, the bands, privacy handling, limits and the
+database schema (no migration). No dependency added; no extra AI call
+anywhere (one exception by design: the batch dialog runs the same batch
+endpoint in smaller steps, D124).
+
+- **The weights file moved to `packages/shared/src/lead-score-config.ts`**, so
+  the web app's "How is this calculated?" drawer (D128) reads the same numbers
+  the API scores with. `apps/api/src/modules/ai/leadScore/scoring-config.ts`
+  now only re-exports it, so there is still exactly one place to tune. The
+  six rule labels (`LEAD_SCORE_SIGNAL_LABELS`) live there too.
+- **Band colours changed** (replaces D120's): Hot = accent (clay), Warm =
+  warning (ochre), Cold = info (slate). The gauge has three coloured zones and
+  three neutral-ish tones read badly on it. Badges, chips and charts use the
+  same mapping (`scoreBandColor`, `scoreBandBadgeVariant`); every chip still
+  shows the word.
+- New pure helpers in `apps/web/lib/lead-score-presentation.ts` (gauge
+  geometry, zones from the shared thresholds, count-up easing, headline, next
+  action, build-strip segments, donut segments, aria labels), unit-tested in
+  `apps/web/tests/lib/lead-score-presentation.test.ts`.
+- Visual pieces: `ScoreGauge` (SVG semicircle, animated count-up from the
+  previous value, `prefers-reduced-motion` respected, a soft glow for Hot),
+  `.gs-ai-button` (theme-aware gradient + glow on the primary Score button)
+  and `.gs-shimmer` (the card shimmers while scoring) in `globals.css`. Focus
+  rings come from the design system's single global `:focus-visible` rule.
+- **The reported override bug.** "Header said High, card said Warm 40, no
+  override note": the header's **Priority** is the older Low / Medium / High
+  field from the lead form, which is unrelated to the score override; the
+  override flow itself works and is now covered by an end-to-end component
+  test (Set priority → refetch → override row shows). To stop the two being
+  confused, the Set priority dialog now says it is separate from the Low /
+  Medium / High priority, and the lead header shows the ScoreBadge (with a pin
+  when overridden) next to the status. The old field's label is unchanged.
+- Undo: setting or clearing an override shows a toast with **Undo**, which
+  puts the previous override back (its reason too) or clears it.
+
+## D122 — `scoreDetails` on GET /leads/:id: the rules applied to the current details (2026-11-30)
+
+- New optional `scoreDetails` on the lead **detail** response only:
+  `factors` (six rules with points and maximum), `rulePointsNow`,
+  `lastActivityAt` and `boost` (D127). Computed on every detail read from the
+  same deterministic rules (`buildLeadScoreInput` + `computeRulesScore`).
+  Nothing is stored, no AI call.
+- Because it reflects the details as they are now, the card shows a note when
+  `rulePointsNow` differs from the saved score's `rulePoints` ("the rules now
+  give X, the saved score used Y"), next to the existing stale hint.
+
+## D123 — Leads list: summary endpoint and quick filters (2026-11-30)
+
+- `GET /api/v1/ai/leads/summary` (`ai:use` + `leads:read`, same filters as the
+  list) returns effective-priority counts (Hot, Warm, Cold, Not scored) for the
+  current filters **ignoring the band and quick filters themselves** (so the
+  strip still shows the whole mix), the three quick-filter counts, and
+  `unscoredToScore` (what "Score unscored leads" can pick up, organisation-wide).
+  Counts only; no AI call, not counted against AI limits. It exists because a
+  paged list cannot give whole-filter counts.
+- New list parameter `quick=` (also applies to the CSV export, same filter code):
+  - `NEEDS_ATTENTION`: effective Hot, not converted or Unqualified, and no open
+    task/call/meeting **or** one due before today (organisation time zone; the
+    same "overdue" rule as the next-activity field).
+  - `GOING_COLD`: effective Hot or Warm, not converted or Unqualified, and no
+    activity created or completed in the last 7 days (`GOING_COLD_DAYS`).
+  - `STALE_SCORE`: the D117 rule (lead or activity changed after scoring). A
+    two-column comparison is not expressible in a Prisma `where`, so this one
+    query is SQL (`$queryRaw`, organisation-scoped, unqualified table names like
+    the existing quotation-number and import queries).
+- The UI: a strip above the table with a donut (each legend entry filters),
+  five chips (Hot, Needs attention, Going cold, Stale score, Not scored; Hot and
+  Not scored set `priorityBand`, the others `quick`; a chip clears the other
+  kind) and "Score N unscored leads". The Day 2 "Any score" select was removed:
+  the chips and donut replace it.
+
+## D124 — Batch scoring dialog: progress, results, Continue (2026-11-30)
+
+- `POST /api/v1/ai/leads/score-batch` response gains `results`: one row per
+  saved score `{ leadId, name, previousScore, score, band, method }`, in order.
+  The name is our own record's, for our own UI; it is never sent to the AI.
+- `{ mode: "unscored" }` accepts an optional `limit` (1–20, default 20).
+- The dialog replaces the toast-only flow: it calls the batch endpoint in
+  steps of 5 (selected ids in groups of five; unscored with `limit: 5` up to 20
+  per run) so the progress bar is real, not simulated. Same total AI calls as
+  before. At the end: counts per band, a stacked distribution bar, each lead's
+  old → new score (Rules only tagged), and when a limit stopped it, a friendly
+  note with how many are left and **Continue** (selected: exactly the ids not
+  reached; unscored: another run). Closing stops after the current step.
+
+## D125 — ScoreBadge everywhere a lead appears (2026-11-30)
+
+- `ScoreBadge` (ring filled to the score, the number, the band word, a pin when
+  overridden; "Not scored" for unscored leads) with a hover/focus card (band,
+  score, override note, top two reasons, "Indicative"). It hides itself when AI
+  or lead scoring is off or the user lacks `ai:use`, so every surface respects
+  that automatically. Radix HoverCard from the existing `radix-ui` package.
+- Used on the leads list Score column, the lead header, global search lead
+  results, Today's "New leads" and the Hot leads card. **No extra requests**:
+  search results and Today items gain an optional `score` summary
+  (`leadScoreSummarySchema`, built from columns already on the row).
+- In the search dropdown the badge is static (no tab stop, no hover card): it
+  sits inside a listbox option, where a second focusable widget would break the
+  combobox keyboard model.
+- **Deals / pipeline**: there are no lead references on those screens (a deal
+  links to companies and contacts, not leads), so nothing was added there.
+
+## D126 — Headline and recommended next action (2026-11-30)
+
+- A one-line headline under the gauge (e.g. "Warm lead, follow-up overdue",
+  "Hot lead, no next step planned", "Cold lead, marked Unqualified") and a
+  "Recommended next action" (e.g. "Hot, no activity for 6 days. Call today."),
+  both deterministic from the effective band, the next planned activity
+  (overdue or not) and the last activity date (`scoreHeadline`,
+  `recommendedNextAction`). No AI call, no new endpoint.
+- One-click buttons: **Draft message with AI** (the existing panel, via a new
+  optional `trigger` prop), **Log a call** and **Create task** (the existing
+  activity form in a dialog, via new optional `initialType` / `initialSubject`
+  props). The suggested action is the primary button.
+
+## D127 — "Boost this score" (2026-11-30)
+
+- `boostOpportunities(facts, now)` in `rules.ts`: each missing signal and the
+  rule points it would add, straight from the config (email/phone/job title,
+  company name, website or industry, budget or timeline, notes up to 200+
+  characters, an activity this week, a completed call or meeting, Qualified).
+  Biggest first; the card shows up to five. Not for converted or Unqualified
+  leads; the source is never suggested.
+- The plan's example "Schedule a next activity: +5" is **not** offered: no rule
+  awards points for a planned activity, and the list only promises real rule
+  points. Points shown are rule points; the card says the AI adjustment may move
+  the final score a little.
+- Edit items link to the lead's edit page; activity items open the prefilled
+  activity form; "Qualified" points to the status buttons. Shown only while the
+  lead can still be scored (not converted or archived) and points are available.
+
+## D128 — "How is this calculated?" drawer (2026-11-30)
+
+A side drawer from the card, built entirely from the shared config: the rule
+table with points and maximums, the ±15 AI adjustment and the rules-only
+fallback, the bands, "Unqualified is always Cold", and the privacy note (name,
+email, phone and location are never sent to AI and are removed from the
+enquiry first; scores are indicative). Available to anyone who can see the card.
+
+## D129 — Reports: "Lead quality" (2026-11-30)
+
+- `GET /api/v1/reports/lead-quality` (`reports:read` plus `ai:use`; same
+  `from`/`to`/`scope` as the other reports): per source, the count of scored
+  leads, Hot/Warm/Cold counts and the average score (one decimal), for leads
+  created in the range (archived excluded, "Mine" by lead owner). Totals include
+  the number of **unscored** leads in the range. Uses each score's own band, not
+  overrides. No AI call.
+- The panel (full width under the other reports): a stacked bar per source with
+  the average, and a table carrying every number. Labelled "Covers scored leads
+  only (N not scored)". Not part of `GET /reports`, so the reconciliation test
+  and the CSV downloads are untouched; it has **no CSV** yet.
+
+## D130 — Scoring temperature 0 (2026-11-30)
+
+`LEAD_SCORE_CONFIG.ai.temperature` is now **0** (was 0.2), so rescoring
+unchanged details gives the same adjustment. The provider interface already had
+`temperature` and the Gemini adapter already forwarded it (tested since Day 1);
+the fake provider now records it, and a test checks scoring asks for 0.
+
+## D131 — Today: "Hot leads needing attention" (2026-11-30)
+
+The plan's stretch item: up to five Hot leads with no next activity or an
+overdue one, highest score first, from the existing leads list API
+(`quick=NEEDS_ATTENTION&sort=aiScore:desc&pageSize=5`, one request). Follows
+Today's Mine / All toggle (Mine = leads I own). Each row links to the lead and
+has a Draft message shortcut. Hidden when AI or lead scoring is off or the user
+lacks `ai:use` or `leads:read`.
+
+**Not done in this upgrade**: Ctrl+K "Score this lead" / "Score unscored leads".
+The top-bar search is a search combobox only; it has no page-action mechanism to
+extend, and building one was out of scope.
+
+## D132 — One "Not scored" rule; Converted segment; bulk scoring asks first (2026-11-30)
+
+**Bug reported.** Leads page with 10 leads (3 converted, 3 scored, 4 open and
+unscored: a New lead named "=1+1", an Unqualified lead and two Qualified
+leads): the button said "Score 3 unscored leads" (should be 4) and the "Not
+scored" chip said 7 (it counted the 3 converted leads).
+
+**Root cause.** "Unscored" was written out three times, differently:
+
+- `unscoredToScore` (the button) and the batch `{ mode: "unscored" }` selection
+  both used `status in (NEW, CONTACTED, QUALIFIED)`, deliberately leaving
+  Unqualified out (D119: "they are always Cold"). So the button and the batch
+  agreed with each other, but on 3, not 4. The lead named "=1+1" was **not**
+  excluded: it is the New lead among the 3. Nothing treats a leading "=" specially
+  outside CSV export (formula neutralising), and the name redaction escapes
+  regular-expression characters.
+- The "Not scored" band (chip, donut, `priorityBand=UNSCORED` filter) was only
+  `no override and no band`, with no status or archive condition, so converted
+  leads counted (7), and in the Archived view archived leads did too.
+
+**Decision (supersedes the Unqualified exclusion in D119).** Every open lead
+(New, Contacted, Qualified, Unqualified) that is not archived can be scored;
+converted and archived leads cannot. One definition:
+
+- `LEAD_SCOREABLE_STATUSES` in `packages/shared/src/lead-score.ts` (=
+  `OPEN_LEAD_STATUSES`) and `NOT_SCORED_WHERE` in
+  `apps/api/src/modules/leads/leads.service.ts`: scoreable status, not archived,
+  no score, **no priority set**. Used by the `UNSCORED` band filter, the
+  summary's `bands.UNSCORED`, `unscoredToScore` and the batch "unscored" mode.
+  The leads list's row checkboxes use `LEAD_SCOREABLE_STATUSES` too.
+- **A lead with a priority set but no score** is not "Not scored" (it sits in
+  its Hot/Warm/Cold band) and "Score unscored leads" leaves it alone. Before,
+  the button counted and scored it while the chip did not; the two now share
+  one rule. Staff already chose its priority, and a score would not change its
+  effective band, so it is not worth AI quota in a bulk run; it can still be
+  scored from the lead page or by selecting it.
+- Unqualified leads in the batch are scored as before by the single-lead path:
+  capped at 39, always Cold (D118/D119 rules unchanged).
+- The summary gains `bands.CONVERTED`: converted leads with no score and no
+  priority, shown as a neutral **"Converted"** part of the donut (ink-muted
+  colour, not a filter, hidden when 0). Converted leads that were scored before
+  conversion keep their band, as before. Archived leads are in no part.
+- Still true from D123: the chip and donut follow the list's other filters,
+  while the button is organisation-wide. With no filters (the reported case) they
+  are equal; with a filter the chip can be lower than the button.
+
+**Bulk "Score with AI (n)" asks first.** It re-scored leads already scored and
+unchanged, wasting AI quota. Now the button opens the existing batch dialog in a
+new `review` step: counts of selected leads that are **new** (never scored),
+**details changed since last score** (stale, D117) and **already scored and
+unchanged**; a checkbox **"Skip leads already scored and unchanged"**, ticked
+by default; and "This will use N AI calls (one per lead)". New and stale leads
+are always scored. If skipping leaves nothing, the confirm button is disabled
+and the dialog says so. Confirming runs the same steps-of-five flow (progress,
+results, Continue) with only those ids; the selection is cleared then, and
+Cancel keeps it.
+
+- **No new endpoint.** List rows now carry `scoreStale` (the D117 rule, computed
+  for one page in at most one extra `groupBy` query on activities); the page
+  remembers each selected lead's scored/stale state when it is ticked (rows on
+  the current page are re-read at confirm time), because a selection can span
+  pages.
+- The count is taken when the dialog opens. If someone else scores or edits a
+  selected lead in between, the run may score one more or one fewer than shown;
+  the server still never scores converted or archived leads.
+
+Tests: `apps/api/tests/ai/lead-score-unscored.test.ts` (the 10-lead example
+plus an archived lead; summary, filter, button count and batch agree; stepping
+with `limit` reaches the button count; priority-only leads; archived view;
+`scoreStale` on list rows) and `apps/web/tests/components/lead-score-unscored.test.tsx`
+(strip counts and the Converted part, selection helpers, the confirmation's
+three counts, skip on/off, nothing-to-score, Cancel, and the leads list flow).
+Four older tests that asserted the old rule were updated.
+
+## D133 — Leads summary strip redesigned as one compact card; "Rescore (n)" (2026-11-30)
+
+UI only: no API, scoring or schema change. Replaces the layout part of D123.
+
+- **Problem (seen in the browser)**: Hot and Not scored appeared twice (legend
+  and chips), "Converted" was styled differently, the chips wrapped and the
+  "Score N unscored leads" button floated at the bottom right.
+- **One card** (`lead-score-summary-strip.tsx`): a header with the title "Lead
+  score summary" and, on the right, the "Score N unscored leads" button. Body,
+  left: the donut with its total and a two-column legend of equal pills (dot,
+  label, count) for Hot, Warm, Cold, Not scored and Converted. Body, right
+  (divided by a rule on wide screens, stacked below on narrow ones): "Quick
+  filters" with only **Needs attention, Going cold, Stale score**.
+- **The legend pills are the band filters** (toggle buttons with
+  `aria-pressed`; click again to clear; the active pill uses the primary border
+  and soft fill, like the chips). The separate Hot and Not scored chips are
+  gone. Donut segments still filter with the mouse; the pills give keyboard
+  access. **Converted** has the same pill shape but is muted (sunken fill, no
+  hover), is not a button and has a tooltip. It is now **always listed**, even
+  at 0 (D132 hid it at 0), so the legend and the card keep the same size; the
+  donut's text alternative includes it.
+- Legend pills and chips share one pill class (`PILL_CLASS`, 32px high).
+- **"Score N unscored leads"** is always shown to users who can score; at 0 it
+  is disabled with the tooltip "Everything that can be scored has a score" (on
+  a wrapper, because disabled buttons do not show tooltips in every browser).
+- **Loading**: a skeleton of the same card (same header, donut circle, five
+  pills, three chips, `aria-busy`), so the page does not jump.
+- **"Rescore (n)"**: when every selected lead is already scored and unchanged,
+  the bulk button reads "Rescore (n)" with the title "These leads already have
+  an up-to-date score. Rescoring uses one AI call per lead." It still opens the
+  D132 confirmation; "Skip leads already scored and unchanged" stays ticked by
+  default, so the dialog shows "Nothing to score" until it is unticked.
+- **Amended 2026-12-01 (user request):** when every selected lead is already
+  scored and unchanged ("Rescore (n)"), the checkbox now starts **unticked** and
+  the dialog says "These leads already have an up-to-date score and will be
+  re-scored. This will use N AI calls (one per lead)." Ticking it by hand still
+  gives "Nothing to score" with the confirm button disabled. Any other mix (new,
+  stale, already scored) starts ticked as before. The starting state is set when
+  the dialog receives its target, during render, so it never flashes the wrong
+  message.
+
+Tests: `apps/web/tests/components/lead-score-summary-strip.test.tsx` (legend
+filters and clearing, Converted not a filter, only three quick-filter chips,
+header button and its disabled state, the loading skeleton, Rescore label and
+the dialog opening for already-scored leads); four older web tests updated.

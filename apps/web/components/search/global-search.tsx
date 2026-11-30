@@ -3,10 +3,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Search } from "lucide-react";
-import { SEARCH_MAX_LENGTH, SEARCH_MIN_LENGTH } from "@growspark/shared";
+import { SEARCH_MAX_LENGTH, SEARCH_MIN_LENGTH, type LeadScoreSummary } from "@growspark/shared";
 import { cn } from "cn";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useGlobalSearch } from "@/hooks/use-search";
+import { ScoreBadge } from "@/components/ai/score-badge";
 
 export const SEARCH_DEBOUNCE_MS = 250;
 
@@ -16,6 +17,8 @@ interface Option {
   title: string;
   subtitle: string;
   kind: "result" | "see-all";
+  /** Lead results only (D125): badge data already in the search response. */
+  score?: LeadScoreSummary;
 }
 
 /** True when the keystroke is going into something the user is typing in, so "/" must not be stolen. */
@@ -207,7 +210,10 @@ export function GlobalSearch() {
                         >
                           {option.kind === "result" ? (
                             <>
-                              <span className="block truncate text-sm text-ink">{option.title}</span>
+                              <span className="flex items-center justify-between gap-2">
+                                <span className="block truncate text-sm text-ink">{option.title}</span>
+                                {option.score && <ScoreBadge score={option.score} interactive={false} className="shrink-0" />}
+                              </span>
                               {option.subtitle && (
                                 <span className="block truncate text-xs text-ink-muted">{option.subtitle}</span>
                               )}

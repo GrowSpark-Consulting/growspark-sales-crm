@@ -8,6 +8,15 @@ import {
   followUpRequestSchema,
   followUpResponseSchema,
   hasPermission,
+  idParamSchema,
+  listLeadsQuerySchema,
+  leadScoreSummaryResponseSchema,
+  type ListLeadsQuery,
+  scoreBatchRequestSchema,
+  scoreBatchResponseSchema,
+  scoreLeadResponseSchema,
+  type IdParam,
+  type ScoreBatchRequest,
   type FollowUpRecipientQuery,
   type FollowUpRecordType,
   type FollowUpRequest,
@@ -18,6 +27,8 @@ import { defineRoute } from '../../lib/route-registry.js';
 import { ApiError } from '../../middleware/error-handler.js';
 import { isAiAvailable } from './config.js';
 import { generateFollowUp } from './followUp/follow-up.service.js';
+import { scoreLead, scoreLeadsBatch } from './leadScore/lead-score.service.js';
+import { getLeadScoreSummary } from '../leads/leads.service.js';
 import { getAiUsageSummary } from './usage.js';
 
 /**
@@ -28,6 +39,13 @@ import { getAiUsageSummary } from './usage.js';
 function requireRecordView(ctx: RequestContext, recordType: FollowUpRecordType): void {
   const viewPermission = recordType === 'lead' ? PERMISSIONS.LEADS_READ : PERMISSIONS.DEALS_READ;
   if (!hasPermission(ctx.role, viewPermission)) {
+    throw new ApiError(403, 'FORBIDDEN', 'You do not have permission to perform this action.');
+  }
+}
+
+/** Scoring saves to the lead, so it needs lead write permission on top of ai:use (plan, Day 2). */
+function requireLeadUpdate(ctx: RequestContext): void {
+  if (!hasPermission(ctx.role, PERMISSIONS.LEADS_WRITE)) {
     throw new ApiError(403, 'FORBIDDEN', 'You do not have permission to perform this action.');
   }
 }
@@ -45,7 +63,7 @@ export function registerAiRoutes(app: Application): void {
         const enabled = isAiAvailable();
         // Each flag turns true only once that day's work ships.
         res.status(200).json(
-          aiStatusResponseSchema.parse({ data: { enabled, features: { followUp: enabled, leadScore: false, assistant: false } } }),
+          aiStatusResponseSchema.parse({ data: { enabled, features: { followUp: enabled, leadScore: enabled, assistant: false } } }),
         );
       } catch (err) {
         next(err);
@@ -102,6 +120,67 @@ export function registerAiRoutes(app: Application): void {
         res
           .status(200)
           .json(followUpRecipientResponseSchema.parse({ data: { hasEmail: recipient.email !== null, hasPhone: recipient.phone !== null } }));
+      } catch (err) {
+        next(err);
+      }
+    },
+  });
+
+  // AI Day 2 UI (D123): band, quick-filter and unscored counts for the leads
+  // list's summary strip. Counts only: no AI call, not counted against limits.
+  defineRoute({
+    app,
+    method: 'get',
+    path: '/api/v1/ai/leads/summary',
+    auth: PERMISSIONS.AI_USE,
+    validate: { query: listLeadsQuerySchema },
+    handler: async (req, res, next) => {
+      try {
+        const ctx = req.ctx!;
+        if (!hasPermission(ctx.role, PERMISSIONS.LEADS_READ)) {
+          throw new ApiError(403, 'FORBIDDEN', 'You do not have permission to perform this action.');
+        }
+        const data = await getLeadScoreSummary(ctx, req.validatedQuery as ListLeadsQuery);
+        res.status(200).json(leadScoreSummaryResponseSchema.parse({ data }));
+      } catch (err) {
+        next(err);
+      }
+    },
+  });
+
+  // AI Day 2: score up to 20 leads, one at a time (D116). Registered before
+  // the single-lead route only for readability; the paths cannot collide.
+  defineRoute({
+    app,
+    method: 'post',
+    path: '/api/v1/ai/leads/score-batch',
+    auth: PERMISSIONS.AI_USE,
+    validate: { body: scoreBatchRequestSchema },
+    handler: async (req, res, next) => {
+      try {
+        const ctx = req.ctx!;
+        requireLeadUpdate(ctx);
+        res.status(200).json(scoreBatchResponseSchema.parse({ data: await scoreLeadsBatch(ctx, req.body as ScoreBatchRequest) }));
+      } catch (err) {
+        next(err);
+      }
+    },
+  });
+
+  // AI Day 2: score one lead and save it. Always answers with a saved score;
+  // when AI is unavailable the score is rules only and `aiError` says why.
+  defineRoute({
+    app,
+    method: 'post',
+    path: '/api/v1/ai/leads/:id/score',
+    auth: PERMISSIONS.AI_USE,
+    validate: { params: idParamSchema },
+    handler: async (req, res, next) => {
+      try {
+        const ctx = req.ctx!;
+        requireLeadUpdate(ctx);
+        const { id } = req.params as unknown as IdParam;
+        res.status(200).json(scoreLeadResponseSchema.parse({ data: await scoreLead(ctx, id) }));
       } catch (err) {
         next(err);
       }

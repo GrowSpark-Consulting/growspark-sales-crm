@@ -5,6 +5,14 @@ import { leadStatusSchema, openLeadStatusSchema } from './lead-statuses.js';
 import { prioritySchema } from './priorities.js';
 import { phoneFieldSchema } from './phone.js';
 import { nextActivitySummarySchema } from './activities.js';
+import {
+  leadPriorityOverrideSchema,
+  leadQuickFilterSchema,
+  leadScoreDetailsSchema,
+  leadScoreSchema,
+  priorityBandFilterSchema,
+  scoreBandSchema,
+} from './lead-score.js';
 
 function optionalTrimmed(max: number) {
   return z.string().trim().max(max).optional();
@@ -95,6 +103,8 @@ const LEAD_SORT_FIELDS = [
   'status',
   'priority',
   'nextFollowUpAt',
+  // AI Day 2: unscored leads always sort last, whichever the direction.
+  'aiScore',
 ] as const;
 
 export const listLeadsQuerySchema = pageQuerySchema.extend({
@@ -104,6 +114,14 @@ export const listLeadsQuerySchema = pageQuerySchema.extend({
   sourceId: z.uuid().optional(),
   ownerId: z.uuid().optional(),
   priority: prioritySchema.optional(),
+  /**
+   * AI Day 2: filter on the *effective* priority (staff override, else the
+   * score band). Named priorityBand because `priority` is the older
+   * LOW/MEDIUM/HIGH field. Comma-separated: HOT,WARM,COLD,UNSCORED.
+   */
+  priorityBand: priorityBandFilterSchema.optional(),
+  /** AI Day 2 UI (D123): Needs attention / Going cold / Stale score quick filters. */
+  quick: leadQuickFilterSchema.optional(),
   archived: booleanQueryParam.optional(),
   createdFrom: z.iso.datetime().optional(),
   createdTo: z.iso.datetime().optional(),
@@ -159,6 +177,20 @@ export const leadResponseSchema = z.object({
       dealId: z.string().nullable(),
     })
     .nullable(),
+  /** AI Day 2: the saved score, or null if the lead was never scored. */
+  score: leadScoreSchema.nullable(),
+  /** AI Day 2: a staff-set priority that wins over the score's band. */
+  priorityOverride: leadPriorityOverrideSchema.nullable(),
+  /** The override if set, otherwise the score's band; null when neither exists. */
+  effectivePriority: scoreBandSchema.nullable(),
+  /**
+   * True when the lead or one of its activities changed after the score was
+   * saved ("Details changed since last score"). On GET /leads/:id and, since
+   * D132, on list rows (the bulk "Score with AI" dialog counts stale leads).
+   */
+  scoreStale: z.boolean().optional(),
+  /** GET /leads/:id only (D122): the rules applied to the lead's current details. */
+  scoreDetails: leadScoreDetailsSchema.optional(),
 });
 export type LeadResponse = z.infer<typeof leadResponseSchema>;
 

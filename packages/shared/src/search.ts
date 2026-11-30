@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { leadScoreSummarySchema } from './lead-score.js';
 
 /** Global search (Day 6a, D94). */
 
@@ -26,6 +27,8 @@ export const searchResultSchema = z.object({
   /** A short second line (company, email, stage…); may be empty. */
   subtitle: z.string(),
   href: z.string(),
+  /** Lead results only (D125): the score a badge shows, so no extra request is needed. */
+  score: leadScoreSummarySchema.optional(),
 });
 export type SearchResult = z.infer<typeof searchResultSchema>;
 

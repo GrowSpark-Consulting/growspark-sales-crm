@@ -35,6 +35,8 @@ export interface FakeCallRecord {
   /** chatWithTools only. */
   messages?: AiChatMessage[];
   tools?: AiToolDefinition[];
+  /** What the caller asked for (D130: lead scoring asks for 0). */
+  temperature?: number;
 }
 
 export const FAKE_MODEL = 'fake-model';
@@ -42,6 +44,15 @@ export const FAKE_MODEL = 'fake-model';
 const DEFAULT_JSON = {
   subject: 'Following up on your enquiry',
   body: 'Hi,\n\nThank you for getting in touch. Could we find a time this week to talk it through?\n\n[preferred meeting time]\n\nKind regards,\nThe Team',
+};
+
+/** The fixed, schema-valid lead-score answer (Day 2), used for unscripted calls whose schema is the score's. */
+export const FAKE_LEAD_SCORE_JSON = {
+  adjustment: 5,
+  reasons: [
+    { text: 'Clear business need described', impact: 'positive' },
+    { text: 'No timeline or budget mentioned', impact: 'negative' },
+  ],
 };
 
 export class FakeAiProvider implements AiProvider {
@@ -83,11 +94,21 @@ export class FakeAiProvider implements AiProvider {
   }
 
   async generateJson<T>(request: GenerateJsonRequest<T>): Promise<GenerateJsonResult<T>> {
-    this.calls.push({ method: 'generateJson', system: request.system, prompt: request.prompt });
+    this.calls.push({
+      method: 'generateJson',
+      system: request.system,
+      prompt: request.prompt,
+      ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
+    });
     const behaviour = this.queue.shift();
     this.failIfScripted(behaviour);
     if (behaviour?.kind === 'bad_json') return { data: parseModelJson('this is { not json', request.schema), usage: this.usage() };
-    const value = behaviour?.kind === 'json' ? behaviour.value : this.defaultJson;
+    let value = behaviour?.kind === 'json' ? behaviour.value : this.defaultJson;
+    // Unscripted calls get a fixed answer per feature: the draft default, or
+    // the lead-score default when the request's schema is the score's.
+    if (behaviour?.kind !== 'json' && this.defaultJson === DEFAULT_JSON && !request.schema.safeParse(value).success) {
+      value = FAKE_LEAD_SCORE_JSON;
+    }
     // Same validation path as the real adapter.
     return { data: parseModelJson(JSON.stringify(value), request.schema), usage: this.usage() };
   }

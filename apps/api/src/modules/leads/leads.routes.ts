@@ -15,7 +15,9 @@ import {
   convertLeadSchema,
   leadConversionResponseSchema,
   leadConversionMatchesResponseSchema,
+  priorityOverrideRequestSchema,
   type IdParam,
+  type PriorityOverrideRequest,
   type CreateLeadInput,
   type UpdateLeadInput,
   type UpdateLeadStatusInput,
@@ -148,6 +150,25 @@ export function registerLeadsRoutes(app: Application): void {
       try {
         const { id } = req.params as unknown as IdParam;
         const lead = await leadsService.updateLeadStatus(req.ctx!, id, req.body as UpdateLeadStatusInput);
+        res.status(200).json({ data: leadResponseSchema.parse(lead) });
+      } catch (err) {
+        next(err);
+      }
+    },
+  });
+
+  // AI Day 2 (D118): set or clear the staff priority override. Lead write
+  // permission only: no AI is involved, so ai:use is not required.
+  defineRoute({
+    app,
+    method: 'put',
+    path: '/api/v1/leads/:id/priority-override',
+    auth: PERMISSIONS.LEADS_WRITE,
+    validate: { params: idParamSchema, body: priorityOverrideRequestSchema },
+    handler: async (req, res, next) => {
+      try {
+        const { id } = req.params as unknown as IdParam;
+        const lead = await leadsService.setPriorityOverride(req.ctx!, id, req.body as PriorityOverrideRequest);
         res.status(200).json({ data: leadResponseSchema.parse(lead) });
       } catch (err) {
         next(err);

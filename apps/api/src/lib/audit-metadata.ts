@@ -55,6 +55,13 @@ const ALLOWED_METADATA_KEYS = new Set([
   'errors',
   'blankRowsSkipped',
   'companiesCreated',
+  // AI lead scoring (D116, D118): the saved score, its band and method, and
+  // the override bands. Numbers and enum values only; never prompt text.
+  'aiScore',
+  'aiScoreBand',
+  'aiScoreMethod',
+  'priorityOverride',
+  'previousPriorityOverride',
 ]);
 
 /**

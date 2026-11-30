@@ -8,6 +8,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { DashboardBarChart } from "@/components/dashboard/dashboard-bar-chart";
+import { LeadQualityPanel } from "@/components/ai/lead-quality-panel";
 import { RangeScopeControls, useRangeScope } from "@/components/dashboard/range-scope-controls";
 import { reportExportHref, useReports, type ReportsParams } from "@/hooks/use-reports";
 import { formatDate, formatINRCompact } from "@/lib/format";
@@ -229,6 +230,8 @@ function ReportsContent({ data, params }: { data: ReportsData; params: ReportsPa
             empty="Nothing overdue with a due date in this range."
           />
         </ReportSection>
+        {/* D129: hidden without AI, lead scoring or ai:use. */}
+        <LeadQualityPanel params={params} />
       </div>
     </>
   );

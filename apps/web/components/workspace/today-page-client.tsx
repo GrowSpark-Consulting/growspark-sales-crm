@@ -8,6 +8,8 @@ import { StatusButtonGroup } from "@/components/ui/status-button-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AddFollowUpDialog } from "@/components/activities/add-follow-up-dialog";
+import { ScoreBadge } from "@/components/ai/score-badge";
+import { HotLeadsCard } from "@/components/ai/hot-leads-card";
 import { useToday, ACTIVITIES_QUERY_KEY_ROOT } from "@/hooks/use-activities";
 import { useListUrlState } from "@/hooks/use-list-url-state";
 import { apiPost } from "@/lib/api-client";
@@ -64,6 +66,9 @@ export function TodayPageClient() {
         </Button>
       </div>
 
+      {/* D131: hidden without AI, lead scoring or ai:use. */}
+      <HotLeadsCard mineOnly={scope === "mine"} />
+
       {today.isLoading && (
         <div className="grid gap-4 md:grid-cols-2">
           {Array.from({ length: 4 }).map((_, index) => (
@@ -108,9 +113,13 @@ function TodaySections({ data, onComplete }: { data: TodayResponse["data"]; onCo
                 {sectionData.items.map((item) => (
                   <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0">
                     <div className="min-w-0">
-                      <Link href={item.href} className="body-strong text-ink hover:underline">
-                        {item.title}
-                      </Link>
+                      <span className="flex flex-wrap items-center gap-2">
+                        <Link href={item.href} className="body-strong text-ink hover:underline">
+                          {item.title}
+                        </Link>
+                        {/* D125: lead items carry their score; hidden without AI or ai:use. */}
+                        {item.score && <ScoreBadge score={item.score} />}
+                      </span>
                       {item.dueAt && (
                         <p className="small text-ink-muted">
                           {formatDate(item.dueAt)} · {formatTime(item.dueAt)}

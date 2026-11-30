@@ -134,6 +134,23 @@ enum AiUsageStatus {
   @@map("ai_usage_status")
 }
 
+// AI Day 2 (D116): a lead score's band, also used for the staff override.
+enum LeadScoreBand {
+  HOT
+  WARM
+  COLD
+
+  @@map("lead_score_band")
+}
+
+// AI Day 2 (D116): whether the AI adjustment contributed to the score.
+enum LeadScoreMethod {
+  AI
+  RULES_ONLY
+
+  @@map("lead_score_method")
+}
+
 // ---------------------------------------------------------------------------
 // Tenant root
 // ---------------------------------------------------------------------------
@@ -204,21 +221,22 @@ model User {
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
 
-  sessions           Session[]
-  notifications      Notification[]      @relation("NotificationRecipient")
-  createdApiKeys     ApiKey[]            @relation("ApiKeyCreatedBy")
-  auditEvents        AuditEvent[]        @relation("AuditEventActor")
-  ownedLeads         Lead[]              @relation("LeadOwner")
-  leadStatusChanges  LeadStatusHistory[] @relation("LeadStatusHistoryChangedBy")
-  convertedLeads     LeadConversion[]    @relation("LeadConversionConvertedBy")
-  ownedCompanies     Company[]           @relation("CompanyOwner")
-  ownedContacts      Contact[]           @relation("ContactOwner")
-  ownedDeals         Deal[]              @relation("DealOwner")
-  dealStageChanges   DealStageHistory[]  @relation("DealStageHistoryChangedBy")
-  assignedActivities Activity[]          @relation("ActivityAssignee")
-  createdActivities  Activity[]          @relation("ActivityCreatedBy")
-  ownedQuotations    Quotation[]         @relation("QuotationOwner")
-  aiUsageLogs        AiUsageLog[]        @relation("AiUsageLogUser")
+  sessions              Session[]
+  notifications         Notification[]      @relation("NotificationRecipient")
+  createdApiKeys        ApiKey[]            @relation("ApiKeyCreatedBy")
+  auditEvents           AuditEvent[]        @relation("AuditEventActor")
+  ownedLeads            Lead[]              @relation("LeadOwner")
+  leadPriorityOverrides Lead[]              @relation("LeadPriorityOverrideBy")
+  leadStatusChanges     LeadStatusHistory[] @relation("LeadStatusHistoryChangedBy")
+  convertedLeads        LeadConversion[]    @relation("LeadConversionConvertedBy")
+  ownedCompanies        Company[]           @relation("CompanyOwner")
+  ownedContacts         Contact[]           @relation("ContactOwner")
+  ownedDeals            Deal[]              @relation("DealOwner")
+  dealStageChanges      DealStageHistory[]  @relation("DealStageHistoryChangedBy")
+  assignedActivities    Activity[]          @relation("ActivityAssignee")
+  createdActivities     Activity[]          @relation("ActivityCreatedBy")
+  ownedQuotations       Quotation[]         @relation("QuotationOwner")
+  aiUsageLogs           AiUsageLog[]        @relation("AiUsageLogUser")
 
   @@unique([organizationId, email])
   @@map("users")
@@ -300,38 +318,53 @@ model LeadSource {
 }
 
 model Lead {
-  id                    String     @id @default(uuid(7)) @db.Uuid
-  organizationId        String     @map("organization_id") @db.Uuid
-  firstName             String     @map("first_name")
-  lastName              String?    @map("last_name")
-  email                 String?
-  phone                 String?
-  companyName           String?    @map("company_name")
-  website               String?
-  jobTitle              String?    @map("job_title")
-  industry              String?
-  sourceId              String     @map("source_id") @db.Uuid
-  sourceDetail          String?    @map("source_detail")
-  status                LeadStatus @default(NEW)
-  priority              Priority   @default(MEDIUM)
-  ownerId               String?    @map("owner_id") @db.Uuid
-  requirement           String?
-  estimatedBudget       Decimal?   @map("estimated_budget") @db.Decimal(14, 2)
-  purchaseTimeline      String?    @map("purchase_timeline")
-  nextFollowUpAt        DateTime?  @map("next_follow_up_at") @db.Timestamptz(3)
-  notes                 String?
-  capturedFields        Json?      @map("captured_fields")
-  convertedAt           DateTime?  @map("converted_at") @db.Timestamptz(3)
-  archivedAt            DateTime?  @map("archived_at") @db.Timestamptz(3)
-  emailNormalized       String?    @map("email_normalized")
-  phoneNormalized       String?    @map("phone_normalized")
-  companyNameNormalized String?    @map("company_name_normalized")
-  createdAt             DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt             DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                     String           @id @default(uuid(7)) @db.Uuid
+  organizationId         String           @map("organization_id") @db.Uuid
+  firstName              String           @map("first_name")
+  lastName               String?          @map("last_name")
+  email                  String?
+  phone                  String?
+  companyName            String?          @map("company_name")
+  website                String?
+  jobTitle               String?          @map("job_title")
+  industry               String?
+  sourceId               String           @map("source_id") @db.Uuid
+  sourceDetail           String?          @map("source_detail")
+  status                 LeadStatus       @default(NEW)
+  priority               Priority         @default(MEDIUM)
+  ownerId                String?          @map("owner_id") @db.Uuid
+  requirement            String?
+  estimatedBudget        Decimal?         @map("estimated_budget") @db.Decimal(14, 2)
+  purchaseTimeline       String?          @map("purchase_timeline")
+  nextFollowUpAt         DateTime?        @map("next_follow_up_at") @db.Timestamptz(3)
+  notes                  String?
+  capturedFields         Json?            @map("captured_fields")
+  convertedAt            DateTime?        @map("converted_at") @db.Timestamptz(3)
+  archivedAt             DateTime?        @map("archived_at") @db.Timestamptz(3)
+  emailNormalized        String?          @map("email_normalized")
+  phoneNormalized        String?          @map("phone_normalized")
+  companyNameNormalized  String?          @map("company_name_normalized")
+  // AI Day 2 (D116): the saved lead score. All null until first scored.
+  aiScore                Int?             @map("ai_score")
+  aiScoreBand            LeadScoreBand?   @map("ai_score_band")
+  aiScoreRulePoints      Int?             @map("ai_score_rule_points")
+  aiScoreAdjustment      Int?             @map("ai_score_adjustment")
+  aiScoreReasons         Json?            @map("ai_score_reasons")
+  aiScoreMethod          LeadScoreMethod? @map("ai_score_method")
+  aiScoreModel           String?          @map("ai_score_model")
+  aiScoredAt             DateTime?        @map("ai_scored_at") @db.Timestamptz(3)
+  // AI Day 2 (D116): staff-set priority; wins over aiScoreBand.
+  priorityOverride       LeadScoreBand?   @map("priority_override")
+  priorityOverrideReason String?          @map("priority_override_reason")
+  priorityOverrideById   String?          @map("priority_override_by_id") @db.Uuid
+  priorityOverrideAt     DateTime?        @map("priority_override_at") @db.Timestamptz(3)
+  createdAt              DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   source             LeadSource          @relation(fields: [sourceId], references: [id], onDelete: Restrict)
   owner              User?               @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  priorityOverrideBy User?               @relation("LeadPriorityOverrideBy", fields: [priorityOverrideById], references: [id], onDelete: Restrict)
   statusHistories    LeadStatusHistory[]
   conversion         LeadConversion?
   activities         Activity[]
@@ -348,6 +381,10 @@ model Lead {
   @@index([organizationId, companyNameNormalized])
   @@index([organizationId, ownerId])
   @@index([organizationId, sourceId])
+  // AI Day 2: sorting the leads list by score.
+  @@index([organizationId, aiScore])
+  // CHECKs added by hand: ai_score BETWEEN 0 AND 100; ai_score_adjustment
+  // BETWEEN -15 AND 15; char_length(priority_override_reason) <= 200.
   @@map("leads")
 }
 
@@ -666,31 +703,31 @@ model WebsiteSubmission {
 // ---------------------------------------------------------------------------
 
 model Quotation {
-  id              String          @id @default(uuid(7)) @db.Uuid
-  organizationId  String          @map("organization_id") @db.Uuid
-  number          String
-  version         Int             @default(1)
-  companyId       String          @map("company_id") @db.Uuid
-  contactId       String          @map("contact_id") @db.Uuid
-  dealId          String?         @map("deal_id") @db.Uuid
-  ownerId         String?         @map("owner_id") @db.Uuid
-  status          QuotationStatus @default(DRAFT)
-  issueDate       DateTime        @map("issue_date") @db.Date
-  validUntil      DateTime        @map("valid_until") @db.Date
-  currency        String          @default("INR")
+  id               String          @id @default(uuid(7)) @db.Uuid
+  organizationId   String          @map("organization_id") @db.Uuid
+  number           String
+  version          Int             @default(1)
+  companyId        String          @map("company_id") @db.Uuid
+  contactId        String          @map("contact_id") @db.Uuid
+  dealId           String?         @map("deal_id") @db.Uuid
+  ownerId          String?         @map("owner_id") @db.Uuid
+  status           QuotationStatus @default(DRAFT)
+  issueDate        DateTime        @map("issue_date") @db.Date
+  validUntil       DateTime        @map("valid_until") @db.Date
+  currency         String          @default("INR")
   // D101: discount and GST are per line item; the quotation only records
   // whether line prices already include GST. subtotal = sum of the lines'
   // taxable (pre-GST) amounts; taxAmount = sum of their GST.
-  pricesIncludeTax Boolean        @default(false) @map("prices_include_tax")
-  subtotal        Decimal         @db.Decimal(14, 2)
-  taxAmount       Decimal         @map("tax_amount") @db.Decimal(14, 2)
-  total           Decimal         @db.Decimal(14, 2)
-  terms           String?
-  notes           String?
-  sentAt          DateTime?       @map("sent_at") @db.Timestamptz(3)
-  archivedAt      DateTime?       @map("archived_at") @db.Timestamptz(3)
-  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt       DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  pricesIncludeTax Boolean         @default(false) @map("prices_include_tax")
+  subtotal         Decimal         @db.Decimal(14, 2)
+  taxAmount        Decimal         @map("tax_amount") @db.Decimal(14, 2)
+  total            Decimal         @db.Decimal(14, 2)
+  terms            String?
+  notes            String?
+  sentAt           DateTime?       @map("sent_at") @db.Timestamptz(3)
+  archivedAt       DateTime?       @map("archived_at") @db.Timestamptz(3)
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   company      Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)

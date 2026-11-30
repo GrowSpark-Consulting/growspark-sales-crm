@@ -10,6 +10,10 @@ export interface LeadsListParams {
   sourceId?: string;
   ownerId?: string;
   priority?: string;
+  /** AI Day 2: effective priority, comma-separated HOT,WARM,COLD,UNSCORED. */
+  priorityBand?: string;
+  /** AI Day 2 UI (D123): NEEDS_ATTENTION, GOING_COLD or STALE_SCORE. */
+  quick?: string;
   archived?: boolean;
   createdFrom?: string;
   createdTo?: string;
@@ -32,6 +36,8 @@ function buildQuery(params: LeadsListParams): string {
   if (params.sourceId) searchParams.set("sourceId", params.sourceId);
   if (params.ownerId) searchParams.set("ownerId", params.ownerId);
   if (params.priority) searchParams.set("priority", params.priority);
+  if (params.priorityBand) searchParams.set("priorityBand", params.priorityBand);
+  if (params.quick) searchParams.set("quick", params.quick);
   if (params.archived !== undefined) searchParams.set("archived", String(params.archived));
   if (params.createdFrom) searchParams.set("createdFrom", params.createdFrom);
   if (params.createdTo) searchParams.set("createdTo", params.createdTo);
@@ -39,10 +45,11 @@ function buildQuery(params: LeadsListParams): string {
   return searchParams.toString();
 }
 
-export function useLeadsList(params: LeadsListParams) {
+export function useLeadsList(params: LeadsListParams, enabled = true) {
   return useQuery({
     queryKey: [LEADS_QUERY_KEY_ROOT, params],
     queryFn: () => apiGet<LeadsListResult>(`/api/v1/leads?${buildQuery(params)}`),
+    enabled,
     placeholderData: (previous) => previous,
   });
 }

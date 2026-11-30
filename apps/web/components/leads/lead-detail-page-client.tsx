@@ -18,6 +18,9 @@ import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { StatusButtonGroup } from "@/components/ui/status-button-group";
 import { ConvertLeadDialog } from "@/components/leads/convert-lead-dialog";
 import { DraftMessageWithAi } from "@/components/ai/draft-message-with-ai";
+import { LeadScoreCard } from "@/components/ai/lead-score-card";
+import { ScoreBadge } from "@/components/ai/score-badge";
+import { toScoreSummary } from "@/lib/lead-score-presentation";
 import { NextActivityField, RecordTimeline } from "@/components/activities/record-timeline";
 import { formatDate, formatTime, formatPhoneForDisplay } from "@/lib/format";
 import { leadStatusBadgeVariant, leadStatusLabel, priorityBadgeVariant, priorityLabel } from "@/lib/lead-presentation";
@@ -95,6 +98,8 @@ export function LeadDetailPageClient({ leadId }: { leadId: string }) {
         <>
           <Badge variant={leadStatusBadgeVariant(lead.status)}>{leadStatusLabel(lead.status)}</Badge>
           {lead.archivedAt && <Badge variant="danger">Archived</Badge>}
+          {/* D125: the score at a glance; hidden without AI or ai:use. */}
+          <ScoreBadge score={toScoreSummary(lead)} />
         </>
       }
       actions={
@@ -179,6 +184,9 @@ export function LeadDetailPageClient({ leadId }: { leadId: string }) {
                   </ul>
                 </div>
               )}
+
+              {/* AI Day 2: hidden when AI or lead scoring is off, or without ai:use. */}
+              <LeadScoreCard lead={lead} />
 
               {lead.status !== "CONVERTED" && (
                 <div>

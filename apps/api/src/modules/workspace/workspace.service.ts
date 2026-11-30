@@ -7,6 +7,7 @@ import { scoped } from '../../lib/scoped.js';
 import { orgDayBounds, orgDateBounds, orgDateKey, orgMonthBounds, addOrgDays } from '../../lib/org-time.js';
 import { getPipelineSummary } from '../pipeline/pipeline.service.js';
 import type { RequestContext } from '../../lib/context.js';
+import { toLeadScoreSummary } from '../leads/leads.service.js';
 
 type CountRow = { count: number };
 type NumberRow = { value: string | number };
@@ -232,7 +233,7 @@ export async function getToday(ctx: RequestContext, query: TodayQuery, now = new
     return { id: row.id, title: row.subject, href: linked ? `/${linked.recordType}/${linked.recordId}` : '/tasks', type: row.type, dueAt: row.dueAt?.toISOString() ?? null, ...linked };
   });
   const dealItems = (rows: typeof closingRows) => rows.map((row) => ({ id: row.id, title: row.name, href: `/deals/${row.id}`, type: 'DEAL', recordType: 'deals' as const, recordId: row.id }));
-  const leadItems = leadRows.map((row) => ({ id: row.id, title: [row.firstName, row.lastName].filter(Boolean).join(' '), href: `/leads/${row.id}`, type: 'LEAD', recordType: 'leads' as const, recordId: row.id }));
+  const leadItems = leadRows.map((row) => ({ id: row.id, title: [row.firstName, row.lastName].filter(Boolean).join(' '), href: `/leads/${row.id}`, type: 'LEAD', recordType: 'leads' as const, recordId: row.id, score: toLeadScoreSummary(row) }));
   return { data: {
     tasksDueToday: { items: activityItems(dueRows), total: dueCount },
     overdueTasks: { items: activityItems(overdueRows), total: overdueCount },

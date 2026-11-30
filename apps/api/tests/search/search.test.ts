@@ -94,6 +94,8 @@ describe('GET /api/v1/search', () => {
       title: 'Asha Rao',
       subtitle: 'Zephyr Foods · asha.zephyr@example.test',
       href: `/leads/${seeded.leadId}`,
+      // D125: an unscored lead's badge data rides along (no extra request for the badge).
+      score: { value: null, band: null, scoreBand: null, overridden: false, reasons: [] },
     });
     // The contact (Asha Rao, asha@example.test) matches through its company's name.
     expect(group(groups, 'contact')!.results.map((r) => r.id)).toEqual([seeded.contactId]);

@@ -154,11 +154,28 @@ FK: organization_id → organizations.id. No CHECKs.
 | email_normalized | text | YES | |
 | phone_normalized | text | YES | |
 | company_name_normalized | text | YES | |
+| ai_score | integer | YES | |
+| ai_score_band | lead_score_band (enum HOT/WARM/COLD) | YES | |
+| ai_score_rule_points | integer | YES | |
+| ai_score_adjustment | integer | YES | |
+| ai_score_reasons | jsonb | YES | |
+| ai_score_method | lead_score_method (enum AI/RULES_ONLY) | YES | |
+| ai_score_model | text | YES | |
+| ai_scored_at | timestamptz(3) | YES | |
+| priority_override | lead_score_band (enum) | YES | |
+| priority_override_reason | text | YES | |
+| priority_override_by_id | uuid | YES | |
+| priority_override_at | timestamptz(3) | YES | |
 | created_at | timestamptz(3) | NO | now() |
 | updated_at | timestamptz(3) | NO | |
 
+The `ai_score*` and `priority_override*` columns are AI Day 2 (migration
+`20261130120000_add_lead_ai_score`, D116–D118); all NULL until a lead is scored
+or overridden. `ai_score_reasons` is an array of `{ text, impact }`.
+
 PK: id. No unique constraints.
-Indexes: `leads_organization_id_email_normalized_idx`;
+Indexes: `leads_organization_id_ai_score_idx` (organization_id, ai_score) for the
+Score sort; `leads_organization_id_email_normalized_idx`;
 `leads_organization_id_phone_normalized_idx`;
 `leads_organization_id_company_name_normalized_idx`;
 `leads_organization_id_owner_id_idx`; `leads_organization_id_source_id_idx`
@@ -169,8 +186,12 @@ WHERE archived_at IS NULL;
 `leads_org_owner_followup_idx` (organization_id, owner_id, next_follow_up_at)
 WHERE archived_at IS NULL AND status NOT IN ('CONVERTED','UNQUALIFIED').
 FKs: organization_id → organizations.id; source_id → lead_sources.id (required);
-owner_id → users.id (nullable).
-**Hand-written CHECKs**: `leads_has_email_or_phone`
+owner_id → users.id (nullable); priority_override_by_id → users.id (nullable,
+RESTRICT).
+**Hand-written CHECKs**: `leads_ai_score_range_check` (ai_score NULL or 0–100);
+`leads_ai_score_adjustment_range_check` (NULL or −15–15);
+`leads_priority_override_reason_length_check` (NULL or ≤ 200 characters);
+`leads_has_email_or_phone`
 (NULLIF(btrim(email_normalized), '') IS NOT NULL OR
 NULLIF(btrim(phone_normalized), '') IS NOT NULL — amended at approval to also
 reject blank strings, not just NULL);

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   PERMISSIONS,
+  type LeadScoreSummaryResponse,
   type AiStatusResponse,
   type AiUsageResponse,
   type FollowUpRecipientResponse,
@@ -56,6 +57,22 @@ export function useFollowUpRecipient(recordType: FollowUpRecordType, recordId: s
       apiGet<FollowUpRecipientResponse>(`/api/v1/ai/recipient?recordType=${recordType}&recordId=${encodeURIComponent(recordId)}`),
     enabled,
     staleTime: 0,
+    retry: false,
+  });
+}
+
+/**
+ * GET /ai/leads/summary (D123): band counts for the leads list's filters, the
+ * quick-filter counts and the unscored count. One request per list view (not
+ * per row); counts only, no AI call. `query` is the list's query string
+ * without paging, sorting or the band/quick filters.
+ */
+export function useLeadScoreSummary(query: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [AI_QUERY_KEY_ROOT, "lead-summary", query],
+    queryFn: () => apiGet<LeadScoreSummaryResponse>(`/api/v1/ai/leads/summary${query ? `?${query}` : ""}`),
+    enabled,
+    placeholderData: (previous) => previous,
     retry: false,
   });
 }

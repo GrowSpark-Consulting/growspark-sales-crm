@@ -11,6 +11,7 @@ import { prisma } from '../../db/prisma.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { scoped } from '../../lib/scoped.js';
 import type { RequestContext } from '../../lib/context.js';
+import { toLeadScoreSummary } from '../leads/leads.service.js';
 
 /**
  * Global search (D94). One request searches every record type the caller
@@ -88,13 +89,26 @@ const GROUPS: GroupSpec[] = [
         where,
         orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
         take: TAKE,
-        select: { id: true, firstName: true, lastName: true, companyName: true, email: true, phone: true },
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          companyName: true,
+          email: true,
+          phone: true,
+          // D125: badge data, from columns on the same row.
+          aiScore: true,
+          aiScoreBand: true,
+          aiScoreReasons: true,
+          priorityOverride: true,
+        },
       });
       return rows.map((row) => ({
         id: row.id,
         title: fullName(row.firstName, row.lastName),
         subtitle: joinParts(row.companyName, row.email ?? row.phone),
         href: `/leads/${row.id}`,
+        score: toLeadScoreSummary(row),
       }));
     },
   },

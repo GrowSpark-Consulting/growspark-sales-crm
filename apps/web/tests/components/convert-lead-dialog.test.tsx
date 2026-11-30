@@ -34,6 +34,9 @@ const sampleLead: LeadResponse = {
   createdAt: "2026-11-20T00:00:00Z",
   updatedAt: "2026-11-20T00:00:00Z",
   conversion: null,
+  score: null,
+  priorityOverride: null,
+  effectivePriority: null,
 };
 
 function stubFetch(postHandler?: (body: unknown) => Response) {

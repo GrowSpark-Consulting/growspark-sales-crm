@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { activityResponseSchema } from './activities.js';
 import { pipelineSummaryResponseSchema } from './pipeline.js';
+import { leadScoreSummarySchema } from './lead-score.js';
 
 export const workspaceScopeSchema = z.enum(['mine', 'all']).default('all');
 export const todayQuerySchema = z.object({ scope: z.enum(['mine', 'all']).default('mine') });
@@ -13,6 +14,8 @@ export const todayItemSchema = z.object({
   id: z.string(), title: z.string(), href: z.string(), type: z.string().optional(),
   dueAt: z.string().nullable().optional(),
   recordType: z.enum(['leads', 'contacts', 'companies', 'deals']).optional(), recordId: z.string().optional(),
+  /** Lead items only (D125): the score a badge shows. */
+  score: leadScoreSummarySchema.optional(),
 });
 export type DashboardQuery = z.infer<typeof dashboardQuerySchema>;
 const todaySectionSchema = z.object({ items: z.array(todayItemSchema), total: z.number().int().nonnegative() });

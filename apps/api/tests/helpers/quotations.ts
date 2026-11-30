@@ -15,6 +15,8 @@ export function authed(app: TestApp, token: string) {
       request(app).post(path).set('Origin', ALLOWED_ORIGIN).set('Cookie', cookie).send(body ?? {}),
     patch: (path: string, body?: object) =>
       request(app).patch(path).set('Origin', ALLOWED_ORIGIN).set('Cookie', cookie).send(body ?? {}),
+    put: (path: string, body?: object) =>
+      request(app).put(path).set('Origin', ALLOWED_ORIGIN).set('Cookie', cookie).send(body ?? {}),
   };
 }
 
