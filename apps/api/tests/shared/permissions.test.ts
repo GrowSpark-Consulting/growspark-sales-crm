@@ -31,3 +31,17 @@ describe('hasPermission', () => {
     }
   });
 });
+
+describe('ai:use (D112)', () => {
+  it('exists, and both Admin and Staff hold it by default', () => {
+    expect(PERMISSIONS.AI_USE).toBe('ai:use');
+    expect(hasPermission(ROLES.ADMIN, PERMISSIONS.AI_USE)).toBe(true);
+    expect(hasPermission(ROLES.STAFF, PERMISSIONS.AI_USE)).toBe(true);
+  });
+
+  it('takes the permission count from 19 to 20, for Admin; Staff has 17 (the three admin-only ones excluded)', () => {
+    expect(Object.values(PERMISSIONS)).toHaveLength(20);
+    expect(ROLE_PERMISSIONS[ROLES.ADMIN]).toHaveLength(20);
+    expect(ROLE_PERMISSIONS[ROLES.STAFF]).toHaveLength(17);
+  });
+});

@@ -47,6 +47,7 @@ export {
 } from './audit.js';
 export type { ListAuditEventsQuery, AuditEventResponse } from './audit.js';
 export { normalizeEmail, normalizePhone, normalizeCompanyName } from './normalize.js';
+export { toWhatsAppNumber } from './whatsapp.js';
 export {
   COUNTRY_CALLING_CODES,
   DEFAULT_COUNTRY_CALLING_CODE,
@@ -316,3 +317,49 @@ export type {
   ImportPreviewResponse,
   ImportCommitResponse,
 } from './imports.js';
+export {
+  AI_FEATURES,
+  AI_USAGE_STATUSES,
+  AI_ERRORS,
+  AI_ERROR_CODES,
+  isAiErrorCode,
+  FOLLOW_UP_PURPOSES,
+  FOLLOW_UP_TONES,
+  FOLLOW_UP_RECORD_TYPES,
+  FOLLOW_UP_INSTRUCTIONS_MAX,
+  FOLLOW_UP_SUBJECT_MAX,
+  FOLLOW_UP_BODY_MAX,
+  FOLLOW_UP_WHATSAPP_MAX,
+  FOLLOW_UP_CHANNELS,
+  followUpChannelSchema,
+  followUpWhatsappOutputSchema,
+  followUpRecipientQuerySchema,
+  followUpRecipientResponseSchema,
+  aiFeatureSchema,
+  aiUsageStatusSchema,
+  aiStatusResponseSchema,
+  aiUsageResponseSchema,
+  followUpPurposeSchema,
+  followUpToneSchema,
+  followUpRecordTypeSchema,
+  followUpRequestSchema,
+  followUpModelOutputSchema,
+  followUpResponseSchema,
+} from './ai.js';
+export type {
+  AiFeature,
+  AiUsageStatus,
+  AiErrorCode,
+  AiStatusResponse,
+  AiUsageResponse,
+  FollowUpPurpose,
+  FollowUpTone,
+  FollowUpRecordType,
+  FollowUpRequest,
+  FollowUpModelOutput,
+  FollowUpWhatsappOutput,
+  FollowUpChannel,
+  FollowUpRecipientQuery,
+  FollowUpRecipientResponse,
+  FollowUpResponse,
+} from './ai.js';

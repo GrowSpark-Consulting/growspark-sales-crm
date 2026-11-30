@@ -25,6 +25,9 @@ export const PERMISSIONS = {
   USERS_MANAGE: 'users:manage',
   AUDIT_READ: 'audit:read',
   SETTINGS_MANAGE: 'settings:manage',
+  // D112: use the AI features. Both roles have it; AI calls also need the
+  // normal permission for the data involved.
+  AI_USE: 'ai:use',
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];

@@ -14,6 +14,7 @@ import { useLeadSources } from "@/hooks/use-lead-sources";
 import { RecordLayout } from "@/components/ui/record-layout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DraftMessageWithAi } from "@/components/ai/draft-message-with-ai";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
@@ -135,6 +136,7 @@ export function DealDetailPageClient({ dealId }: { dealId: string }) {
       }
       actions={
         <>
+          <DraftMessageWithAi recordType="deal" recordId={deal.id} />
           {!closed && (
             <Button variant="outline" size="sm" asChild>
               <Link href={`/deals/${deal.id}/edit`}>

@@ -26,6 +26,7 @@ import { registerReportsRoutes } from './modules/reports/reports.routes.js';
 import { registerSettingsRoutes } from './modules/settings/settings.routes.js';
 import { registerSearchRoutes } from './modules/search/search.routes.js';
 import { registerImportsRoutes, IMPORT_JSON_BODY_LIMIT, IMPORT_PATH_PREFIX } from './modules/imports/imports.routes.js';
+import { registerAiRoutes } from './modules/ai/routes.js';
 import { resetRouteRegistry } from './lib/route-registry.js';
 import { env } from './env.js';
 
@@ -92,6 +93,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
   registerSettingsRoutes(app);
   registerSearchRoutes(app);
   registerImportsRoutes(app);
+  registerAiRoutes(app);
   options.extraRoutes?.(app);
 
   app.use(errorHandler);

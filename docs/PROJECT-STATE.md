@@ -476,6 +476,13 @@ placeholder dev-only values, not secrets):
 - `SESSION_TTL_DAYS` — sliding session expiry window.
 - `SEED_ADMIN_PASSWORD`, `SEED_STAFF_PASSWORD` — dev-only; the seed has no
   built-in default and refuses to run without both set.
+- AI (D106–D113), all optional, blank in `.env.example`, **API only**:
+  `AI_ENABLED` (master switch, default false), `AI_PROVIDER` (`gemini` |
+  `fake`; the test setup forces `fake`), `GEMINI_API_KEY`, `GEMINI_MODEL`,
+  `AI_TIMEOUT_MS` (20000), `AI_USER_HOURLY_LIMIT` (30), `AI_ORG_DAILY_LIMIT`
+  (400). A missing key or model never stops the API starting; AI endpoints
+  answer `AI_DISABLED`. The real key goes only in the user's own `.env` and in
+  Render's environment settings.
 
 `apps/web/.env` (copy from `apps/web/.env.example`):
 
@@ -3826,3 +3833,128 @@ log just records that a session happened and what it covered.
   `POST /quotations/calculate` is now unused by the form (D101).
 - Python edits on Windows: files kept LF (`newline='\n'`); `git mv` staged the
   two route-file renames in the index (nothing committed).
+
+### 2026-11-29 (AI integration, Day 1) — shared AI foundation + Draft email with AI (D106–D113)
+
+- **Source**: "AI Integration — Implementation Plan (Grow Spark CRM)". Built only
+  the foundation and Day 1; lead scoring (Day 2) and the assistant (Day 3) are
+  not built (`GET /api/v1/ai/status`: followUp true, leadScore/assistant false).
+- **Rules for the session** (from the user): never commit or push; nothing run
+  against staging; real env files neither read nor edited (only
+  `.env.example`); nothing written to `crm_dev`; tests use `crm_test` and the
+  fake provider only.
+- **API** (`apps/api/src/modules/ai/`): `config.ts`, `errors.ts` (`AiError` is an
+  `ApiError`), `provider/{types,gemini,fake,json,index}.ts` (`generateJson` and
+  `chatWithTools`, Gemini + fake; only `gemini.ts` imports the SDK, lazily),
+  `usage.ts` (limits + `ai_usage_logs` rows + admin summary), `context/` (whitelisted
+  follow-up context, untrusted-text wrapping), `followUp/`, `routes.ts`
+  (`/api/v1/ai/status`, `/usage`, `/follow-up`). New permission `ai:use`
+  (code, not seeded rows). Env vars added (all optional). Migration
+  `20261129120000_add_ai_usage_log`, applied to `crm_test` only.
+- **Web**: `hooks/use-ai.ts`, `components/ai/*` (AiBadge, AiErrorMessage,
+  AiGeneratedNote, DraftEmailWithAi panel, AiUsageCard); button on lead and
+  deal headers; usage card on Settings → Organisation.
+- **Tests**: apps/api 763/763 (671 + 92 new), apps/web 232/232 (207 + 25 new).
+  `pnpm lint` 0 errors; web typecheck clean; shared builds.
+- **Dependency**: `@google/genai@3.6.1` (exact pin, `apps/api` only) was first
+  blocked by the permission system; the user then installed it and fixed the
+  pnpm build-script error. `gemini.ts` was checked against the installed type
+  definitions (GenerateContentConfig: abortSignal, systemInstruction,
+  responseMimeType, maxOutputTokens, tools; FunctionDeclaration
+  parametersJsonSchema; response `text`, `functionCalls`, `usageMetadata`;
+  GoogleGenAIOptions `apiKey`): all match. **No real call has been made with a
+  real key yet** (the user's browser pass).
+- **Final verification**: `pnpm typecheck` in `apps/api` (both `tsc` passes) clean
+  after typing the `generateContent` mock in `tests/ai/provider.test.ts`
+  (`vi.fn<GenerateContent>`); `pnpm lint` 0 errors; apps/api **763/763**
+  (671 + 92 new), apps/web **232/232** (207 + 25 new).
+- **Gotcha**: a first full API run failed 48 tests with FK errors because a
+  second suite was using `crm_test` at the same time; a clean rerun passed
+  everything. Never run two API suites at once.
+- **Still the user's**: add the AI variables to the local
+  `.env`, `pnpm db:migrate` (crm_dev), browser pass with a real key, then
+  Render env vars, `pnpm staging:migrate`, push.
+- **Differences from the plan**: see D112/D113 (routes under `/api/v1`, key
+  `ai:use`, no permissions screen exists, no user job title, original submission
+  = lead `requirement`, limits in `usage.ts` not `guard.ts`).
+
+### 2026-11-29 (end of day) — AI integration Day 1 status and next steps
+
+- **State**: the shared AI foundation and Day 1 (Draft email with AI) are
+  **built**; **763 API + 232 web tests pass**, typecheck and lint clean.
+  Nothing committed or pushed.
+- **NOT yet tested**: a **real Gemini call** (no real key used yet) and
+  **staging** (nothing migrated, deployed or run there).
+- **Next steps, tomorrow morning, in order**:
+  1. Local test with the real key on fictional data: set `AI_ENABLED=true`,
+     `AI_PROVIDER=gemini`, `GEMINI_API_KEY`, `GEMINI_MODEL` in
+     `apps/api/.env`; `pnpm db:migrate` (crm_dev); `pnpm dev`; draft for a lead
+     and a deal; Copy, Open in mail app, Regenerate, Save as note; check the
+     Settings → Organisation usage card; then `AI_ENABLED=false` hides the buttons.
+  2. Add the AI env vars in Render → growspark-crm-api → Environment.
+  3. `pnpm staging:migrate` from `apps/api`.
+  4. Commit **with** `apps/api/package.json`, `pnpm-lock.yaml` and
+     `pnpm-workspace.yaml`.
+  5. Push (the user does this).
+  6. Verify staging: `/health`, log in on Vercel, draft an email.
+- **After that**: Day 2 (lead scoring) and Day 3 (assistant) follow the "AI
+  Integration — Implementation Plan (Grow Spark CRM)" PDF, which is the source
+  of truth; the status flags `leadScore` and `assistant` stay `false` until
+  they ship.
+
+### 2026-11-30 (AI integration) — "Draft message with AI": Email | WhatsApp channels (D114)
+
+- **Rules for the session** (from the user): never commit or push; nothing run
+  against staging; real env files neither read nor edited; nothing written to
+  `crm_dev`; tests use `crm_test` and the fake provider only. Followed.
+- **Built**: the Day 1 panel is now a two-channel "Draft message with AI" panel
+  on lead and deal pages (file renamed `components/ai/draft-message-with-ai.tsx`,
+  component `DraftMessageWithAi`). Segmented Email | WhatsApp control with
+  disabled-with-tooltip channels, remembered channel, a separate draft and tone
+  per channel; Email: Copy, Regenerate, Save as note, "Open in mail" split button
+  (Gmail / Outlook on the web / default mail app, remembered, long-link hint);
+  WhatsApp: editable Message, Copy, Regenerate, Save as note, "Open WhatsApp"
+  (`wa.me`). Save as note shows "Saved" and locks until the draft changes.
+- **API/shared**: `channel` on `POST /ai/follow-up`; response gains `channel`,
+  `subject` (nullable) and `toPhone`; WhatsApp output schema `{ body }`;
+  WhatsApp system prompt; both prompts gained the date / past-conversation /
+  note-title rules; `toWhatsAppNumber` in `packages/shared/src/whatsapp.ts`;
+  new `GET /api/v1/ai/recipient` (`{ hasEmail, hasPhone }`) in
+  `modules/ai/context/recipient.ts`. Web: `lib/draft-links.ts`,
+  `useFollowUpRecipient` in `hooks/use-ai.ts`.
+- **Bug caught by a test while building**: a truncated `+91 98765 432` was read as
+  a bare 10-digit number and became `919198765432`; a leading `+` now bypasses the
+  bare-number rule.
+- **Verification**: `pnpm typecheck` clean; `pnpm lint` 0 errors (3 existing
+  warnings in unrelated files); apps/api **787/787** (763 + 24 new), apps/web
+  **255/255** (232 + 23 new). No migration, no new dependency, no permission change.
+- **Not verified**: nothing was opened in a real browser, so the Gmail / Outlook /
+  `wa.me` links, the split-button menu inside the side panel, and the Outlook
+  deep-link format (no official documentation found) still need the user's
+  browser pass. No real Gemini call was made for WhatsApp output.
+- **Stray file**: an untracked `body.json` (a one-line Gemini request body) sits in
+  the repo root; not created by this work, left alone, not for committing.
+- **Nothing committed or pushed.**
+
+### 2026-11-30 (AI integration, later) — single "Open in mail" button with a one-time chooser (D115)
+
+- **Scope**: web only. In `DraftMessageWithAi`, the Email tab's three-option
+  "Open in mail" split button and menu (D114) is now one button. The first click
+  opens a small chooser dialog (Gmail / Outlook / Other mail app, plus help text),
+  and choosing opens the email and saves the choice under the `localStorage` key
+  `growspark.mailProvider`. After that the button reads "Open in <provider>" and
+  has a "Change" link. Touch devices go straight to `mailto:`. Yahoo is not
+  offered, and the provider is never guessed from the CRM email.
+- **Files**: `apps/web/components/ai/draft-message-with-ai.tsx`,
+  `apps/web/lib/draft-links.ts` (`MailApp` values are now `gmail|outlook|mailto`;
+  new `readMailProvider`, `writeMailProvider`, `isMailApp`, `isTouchDevice`,
+  `mailLinkTargetProps`), `apps/web/tests/components/draft-message-with-ai.test.tsx`,
+  `README.md`, `docs/decisions.md` (D115) and this file.
+- **Not changed**: API, prompt, Save as note, WhatsApp flow, permissions, database.
+  No dependency added.
+- **Verification**: `pnpm typecheck` clean; `pnpm lint` 0 errors (the same 3
+  warnings in unrelated files); apps/api **787/787** (unchanged), apps/web
+  **274/274** (255 before: 6 old menu tests replaced by 25 new ones).
+- **Not verified**: nothing was clicked in a real browser. That covers the chooser
+  dialog stacked on the side panel, real Gmail/Outlook tabs opening, and the
+  touch path on a phone. Nothing committed or pushed.

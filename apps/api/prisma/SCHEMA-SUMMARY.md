@@ -551,6 +551,34 @@ quotation is a Draft.
 **Hand-written CHECK**: `quotation_counters_last_number_positive` (last_number >= 1).
 Incremented only by the atomic upsert in `src/lib/quotation-number.ts` (D83).
 
+## ai_usage_logs (D113, migration `20261129120000_add_ai_usage_log`)
+
+One row per AI call. Metadata only: **no prompt or response text is stored.**
+Also the source of the per-user and per-organisation limit counts.
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| id | uuid | NO | (client: uuid7) |
+| organization_id | uuid | NO | |
+| user_id | uuid | NO | |
+| feature | ai_feature (enum) | NO | |
+| model | text | NO | |
+| input_tokens | integer | YES | |
+| output_tokens | integer | YES | |
+| latency_ms | integer | NO | |
+| status | ai_usage_status (enum) | NO | |
+| error_code | text | YES | |
+| record_type | text | YES | |
+| record_id | uuid | YES | |
+| created_at | timestamptz(3) | NO | now() |
+
+PK: id. Indexes: `ai_usage_logs_organization_id_created_at_idx`
+(organization_id, created_at); `ai_usage_logs_organization_id_user_id_created_at_idx`
+(organization_id, user_id, created_at).
+FKs: organization_id → organizations.id; user_id → users.id. No CHECKs.
+`record_id` is deliberately not a foreign key (it points at a lead or a deal,
+named by `record_type`).
+
 ## Enum types
 
 | Enum (DB type name) | Values |
@@ -564,6 +592,9 @@ Incremented only by the atomic upsert in `src/lib/quotation-number.ts` (D83).
 | activity_status | OPEN, DONE, CANCELLED |
 | submission_status | RECEIVED, LEAD_CREATED, REJECTED, SPAM |
 | quotation_status | DRAFT, SENT, ACCEPTED, REJECTED, EXPIRED |
+| notification_type | LEAD_ASSIGNED, DEAL_ASSIGNED, TASK_DUE_TODAY, TASK_OVERDUE, NEW_ENQUIRY, QUOTATION_ACCEPTED, QUOTATION_REJECTED |
+| ai_feature | FOLLOW_UP, LEAD_SCORE, ASSISTANT |
+| ai_usage_status | OK, ERROR, RATE_LIMITED |
 
 Enum values themselves are not snake_cased (only the type names are, per the
 brief's "Enums mapped to snake_case type names").

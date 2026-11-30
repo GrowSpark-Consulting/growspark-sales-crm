@@ -208,9 +208,59 @@ there is no path where hiding a button is the actual security control.
 | Global search (each record type only if the role can read it) | Yes | Yes |
 | CSV import — leads (`leads:write`), contacts (`contacts:write`) | Yes | Yes |
 | My profile, change own password | Yes | Yes |
+| Use the AI features (`ai:use`; also needs the normal permission for the record) | Yes | Yes |
 | Manage users, roles, deactivate | Yes | No |
 | Read the audit log | Yes | No |
 | Manage settings (organisation, lead sources, pipeline stages) and API keys | Yes | No |
+
+## AI features
+
+Optional, off by default, and the CRM works the same without them. Plan and
+decisions: `docs/decisions.md` D106–D113.
+
+**Built so far:** the shared AI foundation and **Draft message with AI** on lead
+and deal pages: an Email | WhatsApp switch, a purpose and tone, an editable draft
+per channel, then Copy / Open in mail / Open WhatsApp / Save as note. The first
+"Open in mail" asks once where to open it (Gmail, Outlook, or your computer's
+default mail app) and remembers the choice in that browser; a "Change" link
+switches it. Phones and tablets go straight to the device's mail app (D115).
+The CRM never sends anything: you press Send in your own app. The prospect's
+phone number is never sent to the AI (D114). Lead scoring and the
+"Ask AI" assistant are not built yet; `GET /api/v1/ai/status` reports them as
+`false`.
+
+**Turn it on (API, `apps/api/.env`):** all values are blank in
+`.env.example`; fill in your own. The key stays server-side and is never used
+by the web app.
+
+| Variable | Meaning |
+| --- | --- |
+| `AI_ENABLED` | Master switch, `true` or `false` (default `false`). |
+| `AI_PROVIDER` | `gemini` (default) or `fake` (tests force this). |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | From Google AI Studio. The model id is config, never hard-coded. |
+| `AI_TIMEOUT_MS` | Give up on one call after this long (default 20000). |
+| `AI_USER_HOURLY_LIMIT`, `AI_ORG_DAILY_LIMIT` | Our own caps, counted from the database (defaults 30 and 400). |
+
+If the key or model is missing the API still starts; AI endpoints answer
+`AI_DISABLED` (503) and the AI buttons stay hidden.
+
+**Endpoints** (all under `/api/v1/ai`): `GET /status` (any signed-in user),
+`POST /follow-up` (`ai:use` plus `leads:read` or `deals:read`; takes
+`channel` `EMAIL` or `WHATSAPP`), `GET /recipient` (which contact details a record
+has), `GET /usage`
+(Admin; shown in Settings → Organisation).
+
+**Rules the code follows:** CRM code only talks to our `AiProvider` interface
+(one file imports Google's SDK); the model only sees fields a context builder
+picked by name (no phone numbers, password hashes or other users' data);
+customer-written text is wrapped in `<untrusted_enquiry>` tags and every model
+answer is validated with Zod; every call has a timeout, per-user and
+per-organisation limits, and a usage row (metadata only — never the prompt or
+the answer); an AI failure never breaks a CRM page. Tests use the fake provider
+and never call Gemini.
+
+**Data:** while on Gemini's free tier, Google may use prompts to improve its
+products, so keep the data fictional (D107).
 
 ## Key decisions worth knowing before you dig in
 

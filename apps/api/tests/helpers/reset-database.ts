@@ -8,6 +8,7 @@ import { env } from '../../src/env.js';
  */
 const APPLICATION_TABLES = [
   'activities',
+  'ai_usage_logs',
   'api_keys',
   'audit_events',
   'companies',

@@ -118,6 +118,22 @@ enum NotificationType {
   @@map("notification_type")
 }
 
+enum AiFeature {
+  FOLLOW_UP
+  LEAD_SCORE
+  ASSISTANT
+
+  @@map("ai_feature")
+}
+
+enum AiUsageStatus {
+  OK
+  ERROR
+  RATE_LIMITED
+
+  @@map("ai_usage_status")
+}
+
 // ---------------------------------------------------------------------------
 // Tenant root
 // ---------------------------------------------------------------------------
@@ -148,6 +164,7 @@ model Organization {
   quotationLineItems  QuotationLineItem[]
   quotationCounters   QuotationCounter[]
   notifications       Notification[]
+  aiUsageLogs         AiUsageLog[]
   users               User[]
   sessions            Session[]
   apiKeys             ApiKey[]
@@ -201,6 +218,7 @@ model User {
   assignedActivities Activity[]          @relation("ActivityAssignee")
   createdActivities  Activity[]          @relation("ActivityCreatedBy")
   ownedQuotations    Quotation[]         @relation("QuotationOwner")
+  aiUsageLogs        AiUsageLog[]        @relation("AiUsageLogUser")
 
   @@unique([organizationId, email])
   @@map("users")
@@ -763,4 +781,33 @@ model Notification {
   @@index([organizationId, userId, createdAt(sort: Desc)])
   @@index([organizationId, userId, readAt])
   @@map("notifications")
+}
+
+// ---------------------------------------------------------------------------
+// AI usage (D113): metadata only. Never the prompt or the response text.
+// Also the source of the per-user and per-organisation limit counts, so the
+// limits survive restarts.
+// ---------------------------------------------------------------------------
+
+model AiUsageLog {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  organizationId String        @map("organization_id") @db.Uuid
+  userId         String        @map("user_id") @db.Uuid
+  feature        AiFeature
+  model          String
+  inputTokens    Int?          @map("input_tokens")
+  outputTokens   Int?          @map("output_tokens")
+  latencyMs      Int           @map("latency_ms")
+  status         AiUsageStatus
+  errorCode      String?       @map("error_code")
+  recordType     String?       @map("record_type")
+  recordId       String?       @map("record_id") @db.Uuid
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  user         User         @relation("AiUsageLogUser", fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, userId, createdAt])
+  @@map("ai_usage_logs")
 }

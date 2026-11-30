@@ -8,6 +8,7 @@ allowBuilds:
   '@prisma/engines': true
   esbuild: true
   prisma: true
+  protobufjs: false
 
 # pnpm's supply-chain guard (minimumReleaseAge) would otherwise delay installing
 # versions published very recently; these are exact versions we pinned on purpose

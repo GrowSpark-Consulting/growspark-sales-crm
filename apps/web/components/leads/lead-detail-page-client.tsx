@@ -17,6 +17,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { StatusButtonGroup } from "@/components/ui/status-button-group";
 import { ConvertLeadDialog } from "@/components/leads/convert-lead-dialog";
+import { DraftMessageWithAi } from "@/components/ai/draft-message-with-ai";
 import { NextActivityField, RecordTimeline } from "@/components/activities/record-timeline";
 import { formatDate, formatTime, formatPhoneForDisplay } from "@/lib/format";
 import { leadStatusBadgeVariant, leadStatusLabel, priorityBadgeVariant, priorityLabel } from "@/lib/lead-presentation";
@@ -111,6 +112,7 @@ export function LeadDetailPageClient({ leadId }: { leadId: string }) {
               </Button>
             )
           )}
+          <DraftMessageWithAi recordType="lead" recordId={lead.id} />
           <Button variant="outline" size="sm" asChild>
             <Link href={`/leads/${lead.id}/edit`}>
               <Pencil className="size-(--icon-md)" aria-hidden="true" />

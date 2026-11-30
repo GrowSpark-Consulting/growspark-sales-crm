@@ -40,6 +40,13 @@ const optionalBooleanFlagSchema = z
     return z.NEVER;
   });
 
+/**
+ * A blank value ( copied from .env.example) means "not set":
+ * the AI variables are all optional, and a missing key must never stop the API
+ * from starting (AI endpoints then answer AI_DISABLED).
+ */
+const blankToUndefined = (value: unknown) => (typeof value === 'string' && value.trim() === '' ? undefined : value);
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -77,6 +84,15 @@ const envSchema = z
       ),
     TRUST_PROXY: trustProxySchema,
     SESSION_TTL_DAYS: z.coerce.number().int().positive().default(7),
+    // --- AI (D106-D113). All optional; see docs/decisions.md and the README's
+    // "AI features" section. AI is off unless AI_ENABLED is exactly "true".
+    AI_ENABLED: z.preprocess(blankToUndefined, z.enum(['true', 'false']).default('false')).transform((v) => v === 'true'),
+    AI_PROVIDER: z.preprocess(blankToUndefined, z.enum(['gemini', 'fake']).default('gemini')),
+    GEMINI_API_KEY: z.preprocess(blankToUndefined, z.string().min(1).optional()),
+    GEMINI_MODEL: z.preprocess(blankToUndefined, z.string().min(1).optional()),
+    AI_TIMEOUT_MS: z.preprocess(blankToUndefined, z.coerce.number().int().positive().default(20000)),
+    AI_USER_HOURLY_LIMIT: z.preprocess(blankToUndefined, z.coerce.number().int().positive().default(30)),
+    AI_ORG_DAILY_LIMIT: z.preprocess(blankToUndefined, z.coerce.number().int().positive().default(400)),
   })
   .superRefine((value, ctx) => {
     const schemaMismatch = checkDatabaseSchemaConsistency(value.DATABASE_URL, value.DATABASE_SCHEMA);

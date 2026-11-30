@@ -1,0 +1,143 @@
+import { z } from 'zod';
+
+/**
+ * AI features (docs: AI Integration plan, decisions D106-D113). Schemas and
+ * constants shared by the API and the web app. Nothing here knows which AI
+ * vendor is behind the API.
+ */
+
+export const AI_FEATURES = ['FOLLOW_UP', 'LEAD_SCORE', 'ASSISTANT'] as const;
+export const aiFeatureSchema = z.enum(AI_FEATURES);
+export type AiFeature = z.infer<typeof aiFeatureSchema>;
+
+export const AI_USAGE_STATUSES = ['OK', 'ERROR', 'RATE_LIMITED'] as const;
+export const aiUsageStatusSchema = z.enum(AI_USAGE_STATUSES);
+export type AiUsageStatus = z.infer<typeof aiUsageStatusSchema>;
+
+/** Error codes and the exact message shown to the user (plan: "Error codes"). */
+export const AI_ERRORS = {
+  AI_DISABLED: { status: 503, message: 'AI features are turned off.' },
+  AI_RATE_LIMITED: { status: 429, message: "You've reached the AI limit for now. Try again later." },
+  AI_PROVIDER_BUSY: { status: 429, message: 'AI is busy. Try again in a minute.' },
+  AI_TIMEOUT: { status: 504, message: 'AI took too long. Please try again.' },
+  AI_BAD_OUTPUT: { status: 502, message: "AI returned something we couldn't use. Please try again." },
+  AI_PROVIDER_ERROR: { status: 502, message: 'AI is unavailable right now.' },
+} as const;
+export type AiErrorCode = keyof typeof AI_ERRORS;
+export const AI_ERROR_CODES = Object.keys(AI_ERRORS) as AiErrorCode[];
+
+export function isAiErrorCode(code: string): code is AiErrorCode {
+  return Object.prototype.hasOwnProperty.call(AI_ERRORS, code);
+}
+
+// --- GET /ai/status -------------------------------------------------------
+
+export const aiStatusResponseSchema = z.object({
+  data: z.object({
+    enabled: z.boolean(),
+    features: z.object({ followUp: z.boolean(), leadScore: z.boolean(), assistant: z.boolean() }),
+  }),
+});
+export type AiStatusResponse = z.infer<typeof aiStatusResponseSchema>;
+
+// --- GET /ai/usage (Admin) ------------------------------------------------
+
+const usageCountsSchema = z.object({
+  feature: aiFeatureSchema,
+  status: aiUsageStatusSchema,
+  count: z.number().int().nonnegative(),
+});
+export const aiUsageResponseSchema = z.object({
+  data: z.object({
+    enabled: z.boolean(),
+    today: z.array(usageCountsSchema),
+    last7Days: z.array(usageCountsSchema),
+    limits: z.object({ userHourly: z.number().int(), orgDaily: z.number().int() }),
+  }),
+});
+export type AiUsageResponse = z.infer<typeof aiUsageResponseSchema>;
+
+// --- POST /ai/follow-up ---------------------------------------------------
+
+export const FOLLOW_UP_PURPOSES = ['FIRST_REPLY', 'FOLLOW_UP', 'MEETING_FOLLOW_UP', 'PROPOSAL_FOLLOW_UP'] as const;
+export const followUpPurposeSchema = z.enum(FOLLOW_UP_PURPOSES);
+export type FollowUpPurpose = z.infer<typeof followUpPurposeSchema>;
+
+export const FOLLOW_UP_TONES = ['PROFESSIONAL', 'FRIENDLY'] as const;
+export const followUpToneSchema = z.enum(FOLLOW_UP_TONES);
+export type FollowUpTone = z.infer<typeof followUpToneSchema>;
+
+export const FOLLOW_UP_RECORD_TYPES = ['lead', 'deal'] as const;
+export const followUpRecordTypeSchema = z.enum(FOLLOW_UP_RECORD_TYPES);
+export type FollowUpRecordType = z.infer<typeof followUpRecordTypeSchema>;
+
+/** Which app the user will send the draft from. The CRM sends nothing (D108, D114). */
+export const FOLLOW_UP_CHANNELS = ['EMAIL', 'WHATSAPP'] as const;
+export const followUpChannelSchema = z.enum(FOLLOW_UP_CHANNELS);
+export type FollowUpChannel = z.infer<typeof followUpChannelSchema>;
+
+export const FOLLOW_UP_INSTRUCTIONS_MAX = 300;
+export const FOLLOW_UP_SUBJECT_MAX = 120;
+export const FOLLOW_UP_BODY_MAX = 2500;
+export const FOLLOW_UP_WHATSAPP_MAX = 1000;
+
+export const followUpRequestSchema = z.object({
+  recordType: followUpRecordTypeSchema,
+  recordId: z.uuid(),
+  channel: followUpChannelSchema.default('EMAIL'),
+  purpose: followUpPurposeSchema,
+  tone: followUpToneSchema.default('PROFESSIONAL'),
+  instructions: z.string().trim().max(FOLLOW_UP_INSTRUCTIONS_MAX).optional(),
+});
+export type FollowUpRequest = z.infer<typeof followUpRequestSchema>;
+
+/** Plain text only: anything that looks like an HTML tag counts as bad output. */
+const plainText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine((value) => !/<\/?[a-z][^>]*>/i.test(value), 'Plain text only');
+
+/** What the model must return. The recipient is never part of it. */
+export const followUpModelOutputSchema = z.object({
+  subject: plainText(FOLLOW_UP_SUBJECT_MAX),
+  body: plainText(FOLLOW_UP_BODY_MAX),
+});
+export type FollowUpModelOutput = z.infer<typeof followUpModelOutputSchema>;
+
+/** WhatsApp: a message body only, no subject. */
+export const followUpWhatsappOutputSchema = z.object({
+  body: plainText(FOLLOW_UP_WHATSAPP_MAX),
+});
+export type FollowUpWhatsappOutput = z.infer<typeof followUpWhatsappOutputSchema>;
+
+export const followUpResponseSchema = z.object({
+  data: z.object({
+    channel: followUpChannelSchema,
+    /** null for WhatsApp. */
+    subject: z.string().nullable(),
+    body: z.string(),
+    to: z.string().nullable(),
+    /** Digits only with country code, from our own record; null if none or not safely usable. Never from the model. */
+    toPhone: z.string().nullable(),
+    contextUsed: z.array(z.string()),
+    model: z.string(),
+  }),
+});
+export type FollowUpResponse = z.infer<typeof followUpResponseSchema>;
+
+// --- GET /ai/recipient ----------------------------------------------------
+
+/** Which contact details the record has, so the panel can enable the right channels before drafting. Booleans only: no address or number leaves the server here. */
+export const followUpRecipientQuerySchema = z.object({
+  recordType: followUpRecordTypeSchema,
+  recordId: z.uuid(),
+});
+export type FollowUpRecipientQuery = z.infer<typeof followUpRecipientQuerySchema>;
+
+export const followUpRecipientResponseSchema = z.object({
+  data: z.object({ hasEmail: z.boolean(), hasPhone: z.boolean() }),
+});
+export type FollowUpRecipientResponse = z.infer<typeof followUpRecipientResponseSchema>;

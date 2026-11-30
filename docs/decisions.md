@@ -4734,3 +4734,219 @@ all still hold.
   double click ignored, success toast + selection, error toast + unchanged
   selection, confirmation dialogs incl. in-dialog errors, pure-action groups,
   the refetch taking over) and the lead/quotation page tests.
+
+## D106 — AI integration: Gemini free tier behind a replaceable provider (2026-11-29)
+
+Source of truth: the "AI Integration — Implementation Plan (Grow Spark CRM)"
+(29 Nov 2026), decisions D106–D113 there, all marked Approved. Logged here, in
+this repo's own log, when the foundation and Day 1 were built.
+
+- Gemini API free tier, model `gemini-3.5-flash-lite`, behind our own
+  `AiProvider` interface (`apps/api/src/modules/ai/provider/types.ts`). The
+  model id is **config** (`GEMINI_MODEL`), never hard-coded; the backup model
+  with the same free limits is `gemini-3.1-flash-lite`.
+- CRM code only ever calls `getAiProvider()` and the interface. **One file**,
+  `provider/gemini.ts`, imports `@google/genai`, and only lazily (in
+  `loadGeminiProvider`), so the API starts and every test runs without the
+  package's code ever loading. The adapter talks to a narrow `GeminiClientLike`
+  interface, which is what its unit tests fake.
+- New dependency: `@google/genai`, `apps/api` only, exact-pinned (the plan names
+  it explicitly). The API starts without `GEMINI_API_KEY`; AI endpoints answer
+  `AI_DISABLED`.
+
+## D107 — AI: fictional data only while on the free tier (2026-11-29)
+
+Google may use free-tier prompts and responses to improve its products.
+Staging therefore keeps fictional data only. Before real customer data goes
+through AI, switch to a paid Gemini tier or another provider (a config change,
+because of D106).
+
+## D108 — AI: follow-up emails are drafts only (2026-11-29)
+
+`POST /api/v1/ai/follow-up` returns text for a person to review. The CRM never
+sends it: the user can **Copy**, **Open in mail app** (`mailto:`, recipient
+taken from our own record, never from the model) or **Save as note** (the
+existing `POST /activities`, type NOTE, titled "Email draft: <subject>", which
+already writes its `activity.created` audit row in the same transaction).
+Purposes: first reply, follow-up, after a meeting, after a quotation (deals
+only; on a lead the API answers 400). Tones: professional, friendly.
+Customer-written text (the lead's enquiry **and** activity notes) is wrapped in
+`<untrusted_enquiry>` tags, the tag itself is stripped from the text so it
+cannot be closed early, and the model's output is validated with Zod (subject
+1–120, body 1–2,500, plain text).
+
+## D109 — AI: lead score = rules + a small AI adjustment (2026-11-29)
+
+Approved in the plan (rules 0–100 + AI adjustment ±15, falls back to rules only,
+on demand, never automatic). **Not built yet**: it is Day 2. The status flag
+`leadScore` stays `false` until then.
+
+## D110 — AI: scoring never sends name, email, phone or location (2026-11-29)
+
+Approved in the plan; Day 2. The follow-up email (Day 1) does need the
+recipient's name, so it sends first and last name, company and job title, but
+never a phone number (guardrail 3, tested).
+
+## D111 — AI: the assistant is read-only in v1 (2026-11-29)
+
+Approved in the plan (8 read-only tools, max 4 tool rounds, no chat history
+stored). **Not built yet**: Day 3. The provider layer already has
+`chatWithTools` (Gemini function calling + fake), unit-tested, but no endpoint
+uses it; the `assistant` flag stays `false`.
+
+## D112 — AI: new permission `ai:use` (2026-11-29)
+
+- **Key**: `ai:use`, `PERMISSIONS.AI_USE` in `packages/shared/src/permissions.ts`
+  (this repo's keys are `resource:action`; the plan wrote `ai.use`). Held by
+  Admin and Staff, taking the count from 19 to 20 (Admin 20, Staff 17).
+- **How it is "seeded"**: permissions here are **code, not database rows**
+  (`ROLE_PERMISSIONS`, derived from the list; Staff gets everything except the
+  three admin-only keys), so adding the key to the list grants it to both roles
+  with no seed or migration, and `/auth/me` returns it. The plan's "Admins can
+  remove `ai.use` from a role through the existing permissions screen" does
+  **not** apply: there is no permissions screen (roles are fixed). Removing it
+  today is a code change.
+- AI calls also need the normal permission for the data involved: drafting for
+  a lead needs `leads:read`, for a deal `deals:read` (checked in the route);
+  activities and the latest quotation are only summarised for users who hold
+  `activities:read` / `quotations:read`.
+- Per the NEXT-SESSION-START rule, a change to the permission table needs
+  explicit approval: the user's instruction for this work and the plan's
+  approved D112 are that approval.
+
+## D113 — AI: usage log stores metadata only; limits counted from it (2026-11-29)
+
+- New table `ai_usage_logs` (migration `20261129120000_add_ai_usage_log`,
+  additive): who, feature (`FOLLOW_UP` / `LEAD_SCORE` / `ASSISTANT`), model,
+  input/output tokens, latency, status (`OK` / `ERROR` / `RATE_LIMITED`), error
+  code, record type and id. **No prompt or response text** (tested by searching
+  every column for marker strings).
+- Limits (`AI_USER_HOURLY_LIMIT` 30, `AI_ORG_DAILY_LIMIT` 400, "today" in the
+  organisation's time zone) are counted from this table before every call, so
+  they survive restarts. Blocked calls are logged `RATE_LIMITED` and do **not**
+  count towards the limits (otherwise retrying would extend one's own block);
+  failed provider calls **do** count (they used quota).
+- Error codes and HTTP statuses follow the plan (`AI_DISABLED` 503,
+  `AI_RATE_LIMITED` 429, `AI_PROVIDER_BUSY` 429, `AI_TIMEOUT` 504,
+  `AI_BAD_OUTPUT` 502, `AI_PROVIDER_ERROR` 502) in the API's normal
+  `{ error: { code, message, requestId } }` shape. The messages live in
+  `packages/shared` so the web app shows exactly the same words.
+- `GET /api/v1/ai/status` (any signed-in user) and `GET /api/v1/ai/usage`
+  (`settings:manage`, shown as a card in Settings → Organisation).
+- Routes are under `/api/v1/ai/*` (this API's prefix), not `/api/ai/*`.
+- Day 1 audit: saving a draft as a note is the existing activity-create audit.
+  Plain generate calls go only to `ai_usage_logs`, as the plan says.
+
+## D106–D113 status note — end of 2026-11-29 (AI integration, Day 1)
+
+- **Built**: the shared AI foundation and Day 1 (Draft email with AI).
+  **763 API + 232 web tests pass**; typecheck and lint clean.
+- **NOT yet tested**: a real Gemini call (no real key has been used; the Gemini
+  adapter was only checked against the installed `@google/genai@3.6.1` type
+  definitions and unit-tested with a fake client) and **staging** (nothing has
+  been run, migrated or deployed there).
+- **Next steps (2026-11-30 morning), in order**:
+  1. Local test with the real key on fictional data (`AI_ENABLED=true`,
+     `AI_PROVIDER=gemini`, key and model in `apps/api/.env`; `pnpm db:migrate`
+     for `crm_dev`; `pnpm dev`; draft for a lead and a deal; Copy, Open in mail
+     app, Regenerate, Save as note; Settings → Organisation usage card).
+  2. Add the AI environment variables in Render → growspark-crm-api →
+     Environment.
+  3. `pnpm staging:migrate` from `apps/api` (migration
+     `20261129120000_add_ai_usage_log`).
+  4. Commit, including `apps/api/package.json`, `pnpm-lock.yaml` and
+     `pnpm-workspace.yaml` (the dependency and the build-script fix).
+  5. Push (the user does this).
+  6. Verify staging: `/health`, log in on the Vercel app, draft an email.
+- **Day 2 (lead scoring, D109/D110) and Day 3 (assistant, D111)** are not built;
+  they follow the "AI Integration — Implementation Plan (Grow Spark CRM)" PDF
+  (the source of truth), one day each, starting from this foundation.
+
+## D114 — AI: "Draft message with AI" has an Email | WhatsApp switch; the CRM never sends; the phone never goes to AI (2026-11-30)
+
+Extends D108. The Day 1 panel "Draft email with AI" is now "Draft message with AI".
+
+- **The CRM never sends anything.** Every channel ends with the user pressing
+  Send in their own app. Email: Copy, **Open in mail** (Gmail compose link,
+  Outlook on the web compose link, or `mailto:`) or Save as note. WhatsApp: Copy,
+  **Open WhatsApp** (`https://wa.me/<number>?text=<encoded message>`, or
+  `https://wa.me/?text=...` when there is no usable number, so the user picks the
+  contact) or Save as note. Web links open in a new tab with `noopener`; every
+  value is URL-encoded. The last mail app and the last channel are remembered in
+  `localStorage` (wrapped in try/catch; the panel works without it). If an
+  encoded mail link would exceed about 2,000 characters the panel suggests Copy.
+- **Contract.** `POST /api/v1/ai/follow-up` takes `channel: 'EMAIL' | 'WHATSAPP'`
+  (default `EMAIL`, validated in `packages/shared`). The response adds `channel`,
+  `subject` (null for WhatsApp) and `toPhone`. For WhatsApp the model output is
+  `{ body }` only (1–1000 plain-text characters); a stray `subject` is dropped.
+- **The prospect's phone never goes to AI.** `toPhone` is read from the database
+  (the lead, or the deal's primary contact) in `context/recipient.ts`, after the
+  prompt is built, and normalised by `toWhatsAppNumber` (`packages/shared`): digits
+  only; a bare 10-digit number gets `91`; a number with a country code from our
+  table and a plausible length is kept; anything else is `null`. A leading `+`
+  stops a truncated `+91…` number being mistaken for a bare 10-digit one. The
+  phone is not in the follow-up context object either (the context test already
+  searches it for every phone form). The model can never supply `toPhone` or `to`.
+- **WhatsApp prompt.** Chat style, 30–90 words, starts "Hi <first name>,", short
+  paragraphs, no subject, no signature block (just the sender's first name), no
+  emojis; the same facts-only, placeholder and untrusted-tag rules as email.
+  Suggested tone: Professional for email, Friendly for WhatsApp (changeable).
+- **Both prompts** now say: only mention a specific date or a past call or meeting
+  if a CALL or MEETING activity is in the context, otherwise use a placeholder
+  such as `[date of our call]`; never quote internal note titles or note text.
+- **New read-only route `GET /api/v1/ai/recipient?recordType&recordId`** (`ai:use`
+  plus `leads:read`/`deals:read`) returns `{ hasEmail, hasPhone }` so the panel can
+  disable a channel (with a tooltip) before anything is generated. Booleans only;
+  not an AI call, not counted against limits.
+- **Panel behaviour.** Email is the default; a channel with no contact detail is
+  disabled with a tooltip; a phone-only record opens on WhatsApp. If a record has
+  neither detail, Email stays enabled so a draft can still be copied or saved.
+  Each channel keeps its own draft and tone while the panel is open. Save as note
+  titles the note "Email draft: <subject>" or "WhatsApp draft"; afterwards the
+  button reads "Saved" and stays disabled until that draft is edited or
+  regenerated (no duplicate notes).
+- **Outlook link format used:** `https://outlook.office.com/mail/deeplink/compose?to=&subject=&body=`.
+  A search found no official Microsoft Learn page documenting it, only community
+  posts and a third-party gist; if Outlook ignores it, Copy still works.
+
+## D115 — AI: one "Open in mail" button, choose the mail app once (2026-11-30)
+
+Replaces D114's three-option "Open in mail" split button and menu, which users
+found confusing. Web only; no API, prompt, permission or database change.
+
+- **One button.** The Email tab has a single "Open in mail" button. The WhatsApp
+  tab is unchanged.
+- **Choose once.** If no choice is saved, the first click opens a small chooser
+  (the existing Radix dialog, so it is keyboard accessible and closes on Esc or
+  an outside click) with exactly three options: **Gmail**, **Outlook**, and
+  **Other mail app** ("Uses your computer's default mail app, e.g. Outlook
+  desktop, Apple Mail, Thunderbird"), plus one line of help: "The email is sent
+  from whichever account you are signed in to there." Each option is a real link,
+  so choosing it opens the email straight away; the same click saves the choice.
+- **After that** the button reads "Open in Gmail" / "Open in Outlook" / "Open in
+  mail app" and opens straight away. A small "Change" text link next to it
+  reopens the chooser. No dropdown and no menu.
+- **Storage.** One `localStorage` key, `growspark.mailProvider`, with the values
+  `gmail` | `outlook` | `mailto`. Every read and write is in try/catch;
+  anything missing, unknown or unreadable counts as "no saved choice"
+  (`readMailProvider` / `writeMailProvider` in `apps/web/lib/draft-links.ts`).
+  The choice is per browser, which is fine. D114's old key `growspark.ai.mailApp`
+  is no longer read; anyone who saved a choice under it is simply asked once more.
+- **Yahoo is not offered.** It was never built, and the user asked for exactly
+  three choices. "Other mail app" covers anything with a desktop client.
+- **No smart default.** The provider is never guessed from the user's CRM login
+  email: the CRM account and the mailbox someone sends from are deliberately
+  different, so a guess would often open the wrong mailbox. The user chooses.
+- **Touch devices** (`matchMedia('(pointer: coarse)')`, phones and tablets) skip
+  the chooser and any saved choice and open the `mailto:` link directly, so the
+  device's own mail app opens. Without `matchMedia` (tests, server render) or if
+  it throws, the device counts as non-touch. It is checked when the panel opens,
+  never during a server render.
+- **Links are unchanged** from D114: Gmail
+  `https://mail.google.com/mail/?view=cm&fs=1&to=&su=&body=`, Outlook
+  `https://outlook.office.com/mail/deeplink/compose?to=&subject=&body=` (still not
+  confirmed against official Microsoft documentation), `mailto:<to>?subject=&body=`.
+  Every value goes through `encodeURIComponent`. Gmail and Outlook open in a new
+  tab with `rel="noopener noreferrer"`. The over-about-2,000-characters "use Copy"
+  hint is kept; it checks the saved provider, all three while none is saved, or
+  `mailto:` only on a touch device.

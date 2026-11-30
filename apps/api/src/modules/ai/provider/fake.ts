@@ -1,0 +1,107 @@
+import { AiError } from '../errors.js';
+import { parseModelJson } from './json.js';
+import type {
+  AiChatMessage,
+  AiProvider,
+  AiToolCall,
+  AiToolDefinition,
+  ChatWithToolsRequest,
+  ChatWithToolsResult,
+  GenerateJsonRequest,
+  GenerateJsonResult,
+} from './types.js';
+
+/**
+ * Deterministic provider for tests (AI_PROVIDER=fake). No network, no key.
+ * By default returns a fixed, schema-valid answer; a test can queue a
+ * specific behaviour for the next call(s), and read back exactly what the
+ * code under test sent (so privacy and prompt-wrapping can be asserted).
+ */
+
+export type FakeBehaviour =
+  | { kind: 'json'; value: unknown }
+  | { kind: 'bad_json' }
+  | { kind: 'timeout' }
+  | { kind: 'busy' } // the vendor's own 429
+  | { kind: 'error' }
+  | { kind: 'tool_calls'; calls: AiToolCall[] }
+  | { kind: 'text'; text: string };
+
+export interface FakeCallRecord {
+  method: 'generateJson' | 'chatWithTools';
+  system: string;
+  /** generateJson only. */
+  prompt?: string;
+  /** chatWithTools only. */
+  messages?: AiChatMessage[];
+  tools?: AiToolDefinition[];
+}
+
+export const FAKE_MODEL = 'fake-model';
+
+const DEFAULT_JSON = {
+  subject: 'Following up on your enquiry',
+  body: 'Hi,\n\nThank you for getting in touch. Could we find a time this week to talk it through?\n\n[preferred meeting time]\n\nKind regards,\nThe Team',
+};
+
+export class FakeAiProvider implements AiProvider {
+  readonly name = 'fake';
+  readonly calls: FakeCallRecord[] = [];
+  private queue: FakeBehaviour[] = [];
+  private defaultJson: unknown = DEFAULT_JSON;
+
+  /** Queue behaviours; each call consumes one, then the default applies. */
+  enqueue(...behaviours: FakeBehaviour[]): this {
+    this.queue.push(...behaviours);
+    return this;
+  }
+
+  /** The schema-valid answer used when nothing is queued. */
+  setDefaultJson(value: unknown): this {
+    this.defaultJson = value;
+    return this;
+  }
+
+  get lastCall(): FakeCallRecord | undefined {
+    return this.calls[this.calls.length - 1];
+  }
+
+  reset(): void {
+    this.calls.length = 0;
+    this.queue = [];
+    this.defaultJson = DEFAULT_JSON;
+  }
+
+  private usage() {
+    return { model: FAKE_MODEL, inputTokens: 11, outputTokens: 22 };
+  }
+
+  private failIfScripted(behaviour: FakeBehaviour | undefined): void {
+    if (behaviour?.kind === 'timeout') throw new AiError('AI_TIMEOUT');
+    if (behaviour?.kind === 'busy') throw new AiError('AI_PROVIDER_BUSY', 429);
+    if (behaviour?.kind === 'error') throw new AiError('AI_PROVIDER_ERROR', 500);
+  }
+
+  async generateJson<T>(request: GenerateJsonRequest<T>): Promise<GenerateJsonResult<T>> {
+    this.calls.push({ method: 'generateJson', system: request.system, prompt: request.prompt });
+    const behaviour = this.queue.shift();
+    this.failIfScripted(behaviour);
+    if (behaviour?.kind === 'bad_json') return { data: parseModelJson('this is { not json', request.schema), usage: this.usage() };
+    const value = behaviour?.kind === 'json' ? behaviour.value : this.defaultJson;
+    // Same validation path as the real adapter.
+    return { data: parseModelJson(JSON.stringify(value), request.schema), usage: this.usage() };
+  }
+
+  async chatWithTools(request: ChatWithToolsRequest): Promise<ChatWithToolsResult> {
+    this.calls.push({ method: 'chatWithTools', system: request.system, messages: request.messages, tools: request.tools });
+    const behaviour = this.queue.shift();
+    this.failIfScripted(behaviour);
+    if (behaviour?.kind === 'tool_calls') return { kind: 'tool_calls', calls: behaviour.calls, usage: this.usage() };
+    if (behaviour?.kind === 'text') return { kind: 'text', text: behaviour.text, usage: this.usage() };
+    if (behaviour?.kind === 'bad_json') throw new AiError('AI_BAD_OUTPUT');
+    return { kind: 'text', text: 'This is a fake answer.', usage: this.usage() };
+  }
+}
+
+/** The shared instance the app uses when AI_PROVIDER=fake. */
+export const fakeAiProvider = new FakeAiProvider();

@@ -4,6 +4,17 @@ try {
   // No .env file present; rely on whatever is already in the environment.
 }
 
+// AI (D106): no test may ever reach Gemini or need a key, whatever the real
+// .env says. Force the fake provider and drop any key BEFORE src/env.ts is
+// imported below, and pin the limits to their documented defaults.
+process.env.AI_ENABLED = 'true';
+process.env.AI_PROVIDER = 'fake';
+process.env.AI_USER_HOURLY_LIMIT = '30';
+process.env.AI_ORG_DAILY_LIMIT = '400';
+process.env.AI_TIMEOUT_MS = '20000';
+delete process.env.GEMINI_API_KEY;
+delete process.env.GEMINI_MODEL;
+
 if (process.env.TEST_DATABASE_URL) {
   process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
 }
@@ -29,3 +40,12 @@ beforeEach(resetLoginRateLimiters);
 
 // Same again for the intake rate limiters (D71).
 beforeEach(resetIntakeRateLimiters);
+
+// AI module state is process-wide (the fake provider's call log and queue, the
+// per-test config override); reset it so one test can never leak into the next.
+const { fakeAiProvider } = await import('../src/modules/ai/provider/fake.js');
+const { setAiConfigOverride } = await import('../src/modules/ai/config.js');
+beforeEach(() => {
+  fakeAiProvider.reset();
+  setAiConfigOverride(null);
+});
