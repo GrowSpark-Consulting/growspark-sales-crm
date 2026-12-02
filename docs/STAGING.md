@@ -216,7 +216,7 @@ per the change of plan recorded in D69.
 | Branch | `main` |
 | Region | **Singapore** — closest Render region to the Supabase project's Mumbai (`ap-south-1`) region; Render has no Mumbai region itself |
 | Root Directory | **leave blank** (repo root) — the build command below runs `pnpm --filter` commands from the monorepo root; setting a Root Directory of `apps/api` would break that |
-| Build Command | `corepack pnpm@11.10.0 install --frozen-lockfile && corepack pnpm@11.10.0 --filter @growspark/shared build && corepack pnpm@11.10.0 --filter api exec prisma generate && corepack pnpm@11.10.0 --filter api build` |
+| Build Command | `corepack pnpm@11.10.0 install --frozen-lockfile && corepack pnpm@11.10.0 --filter @growspark/shared build:clean && corepack pnpm@11.10.0 --filter api exec prisma generate && corepack pnpm@11.10.0 --filter api build` |
 | Start Command | `node apps/api/dist/index.js` |
 | Health Check Path | `/health` |
 | Instance Type | **Free** |

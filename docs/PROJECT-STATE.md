@@ -2059,6 +2059,19 @@ skipping D3/D5, presumably reserved in the user's own roadmap).
   implies an incremental cache; if `dist` is deleted but the cache survives,
   `tsc` believes `dist` is current and emits nothing. Fixed by setting
   `incremental: false` on `packages/shared`'s build.
+- **Render's build cache once kept the old API running (30 Nov 2026, AI Day 2).**
+  After the Day 2 push, staging answered `leadScore: false` and 404 on
+  `/api/v1/ai/leads/summary` until "Clear build cache & deploy". It was **not**
+  `.tsbuildinfo`: both builds are non-incremental, and a test on 1 Dec showed
+  `tsc` rewriting a stale `routes.js`. Render's docs don't list what the cache
+  keeps; they do say a failed deploy leaves the previous one serving. The
+  exact cause is unconfirmed; that deploy's Render log would show it. Guards
+  since 1 Dec: `apps/api` "build" empties `dist` first
+  (`scripts/clean-dist.mjs`) and fails unless `@growspark/shared` resolves to
+  `packages/shared` (`scripts/check-shared-link.mjs`); Render builds shared
+  with `build:clean`. Shared's plain `build` is unchanged because Vercel runs
+  it. If a new feature is missing on staging, check `GET /api/v1/ai/status`
+  and the deploy log, then "Clear build cache & deploy".
 - **`packages/shared` must be built before every** `typecheck`/`lint`/
   `test`/`build`/`dev` run, not just once — pnpm's script-name topological
   ordering doesn't help scripts that don't build shared themselves. Root
@@ -4140,3 +4153,30 @@ log just records that a session happened and what it covered.
 - **Verification**: `pnpm typecheck` clean; `pnpm lint` 0 errors (the same 3 old
   warnings); apps/web **392/392** (389 + 3). apps/api not re-run (no API change).
 - **Not verified**: no browser pass. Nothing committed or pushed.
+
+### 2026-12-01 (AI integration, before Day 3) — Render build guards and a Day 3 readiness check
+
+- **Rules for the session** (from the user): only these two jobs; no commit or
+  push; nothing on staging; no migration; no `.env` read or edited; no package
+  installed; the readiness check changes no code. Followed.
+- **Job 1, Render build cache.** The `.tsbuildinfo` theory was tested and ruled
+  out: both builds are non-incremental, and `tsc` rewrote a deliberately stale
+  `routes.js` (exit 0). The exact cause of the 30 Nov stale deploy is
+  unconfirmed (Render's docs don't say what the build cache keeps); see the new
+  §10 gotcha. Added `scripts/clean-dist.mjs` (empties the running package's
+  `dist`; refuses to run outside a package folder) and
+  `scripts/check-shared-link.mjs` (fails unless `@growspark/shared` resolves
+  to `packages/shared`). `apps/api` "build" now runs both before `tsc`;
+  `packages/shared` gets a new "build:clean" script, and its plain "build",
+  which Vercel uses, is unchanged. `render.yaml` and `docs/STAGING.md` show the
+  new Render build command (shared `build:clean`). **The user must update the
+  Build Command in the Render dashboard** to match.
+- **Verified**: `pnpm --filter api build` exit 0 (about 12 s, as before) and a
+  planted stale file in `apps/api/dist` was removed; the link check fails
+  (exit 1) on a copied folder and passes on the real link; the clean script
+  refuses a folder without `package.json`. Shared's `build:clean` was not run
+  in place because dev servers (not started by this session) were using
+  `packages/shared/dist`; its clean step was tested in the scratchpad instead.
+  Test suites not re-run (no TypeScript source changed).
+- **Job 2**: Day 3 readiness report delivered in chat only; no code changed.
+  Nothing committed or pushed.

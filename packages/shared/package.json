@@ -15,6 +15,7 @@
     "dev": "tsc -p tsconfig.watch.json --watch --preserveWatchOutput",
     "dev:prepare": "node scripts/clean-watch-cache.mjs && tsc -p tsconfig.watch.json",
     "build": "tsc -p tsconfig.json",
+    "build:clean": "node ../../scripts/clean-dist.mjs && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
     "test": "echo \"no tests in packages/shared yet\""

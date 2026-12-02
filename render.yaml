@@ -28,7 +28,7 @@ services:
     # `packageManager` field. See docs/decisions.md D70.
     buildCommand: >-
       corepack pnpm@11.10.0 install --frozen-lockfile &&
-      corepack pnpm@11.10.0 --filter @growspark/shared build &&
+      corepack pnpm@11.10.0 --filter @growspark/shared build:clean &&
       corepack pnpm@11.10.0 --filter api exec prisma generate &&
       corepack pnpm@11.10.0 --filter api build
     # Not `pnpm --filter api start` — that script runs
