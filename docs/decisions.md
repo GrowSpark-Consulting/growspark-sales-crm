@@ -5694,3 +5694,387 @@ The system prompt is rewritten (snapshot-tested):
   answers can be flagged.
 - Hinglish and typos are handled by instructions and examples only; the fake
   provider cannot test how well the real model follows them (manual check).
+
+## D147 — The assistant is called Aira; the name lives in one constant (2026-12-02)
+
+- `AI_ASSISTANT_NAME = 'Aira'` in `packages/shared/src/ai.ts` is the only
+  place the name is written in code. The web app (top-bar button "Ask Aira",
+  launcher, panel title, greeting, placeholder, working line, aria-labels,
+  tooltips) and the API (system prompt "You are Aira, the assistant inside
+  Grow Spark Sales & CRM…", product guide) read it from there. Renaming the
+  assistant is a one-line edit; the docs then need their prose updated by
+  hand (Markdown cannot import a constant).
+- Tests: `apps/api/tests/ai/assistant-name.test.ts` and
+  `apps/web/tests/components/aira-name.test.tsx` scan the source (API `src`;
+  web `components`, `lib`, `hooks`, `app`) and fail on the old "Ask AI"
+  label or the name written as a literal. The web test also swaps the
+  constant for another name and checks every label follows it.
+- The small "AI" badge stays next to the name.
+- Prompt: greetings and small talk get a short hello plus two or three
+  things the assistant can help with, never talk about feelings or "how I am
+  doing" (the real model answered "I'm doing well" to "hey"); asked its name,
+  it says it is Aira.
+- Files renamed where it helps: `components/ai/ask-ai-panel.tsx` became
+  `aira-assistant.tsx` (with `aira-launcher.tsx` and `aira-conversation.tsx`
+  beside it); the test file followed. The API endpoint and the `ASSISTANT`
+  usage feature keep their names.
+
+## D148 — The floating launcher (2026-12-02)
+
+- A round button (52px; 44px on phones) at the bottom right, with the same
+  icon as the top-bar button, in theme colours: surface fill, thin
+  `line-strong` border, `shadow-md`. On hover or keyboard focus it widens
+  into an "Ask Aira" pill (200ms ease-out). `aria-label` "Ask Aira",
+  `aria-expanded`, `aria-haspopup="dialog"`.
+- Motion: it fades in and rises 8px once (240ms) when it first appears after
+  the app has loaded. On the user's first visit only, a thin ring pulses
+  slowly (2.4s, three times, then stops), remembered in localStorage key
+  `growspark.airaLauncherSeen` (read and written in try/catch; if storage is
+  blocked it never pulses). Nothing else animates. Under
+  prefers-reduced-motion the component leaves every animation and transition
+  class off (globals.css shortens them anyway as a safety net).
+- It opens the same panel as the top-bar button: one component holds both
+  buttons, the shortcut and the panel, so there is one conversation. It is
+  hidden while the panel is open and shown again on close; focus returns to
+  whichever button opened the panel.
+- Same visibility rule as the top-bar button (AI on, assistant flag on,
+  `ai:use`), only in the signed-in app shell, `print:hidden`. Safe-area
+  insets on phones. The app has no bottom bar today.
+- Collisions: z-index 40 (above page content and the sticky top bar, below
+  the panel and dialogs at 50 and the toasts). Toasts (bottom right) are
+  lifted to 88px from the bottom (72px on phones) so they stack above the
+  launcher instead of covering it, and the main content area has 6rem bottom
+  padding so a page's last controls (pagination, form buttons) can always be
+  scrolled clear of it.
+
+## D149 — Ctrl+J (Cmd+J on a Mac) toggles the assistant (2026-12-02)
+
+- A window keydown listener, active only when the assistant is available.
+  Ctrl+J on Windows/Linux, Cmd+J on a Mac (Ctrl+J does nothing there); not
+  with Shift or Alt. It prevents the browser's own Ctrl+J (the downloads
+  page in Chrome) only when it fires.
+- It does not fire while the user types in another input, text area, select
+  or editable region (so it never fights a form); inside the assistant's own
+  input it closes the panel. Esc closes (Radix Dialog). The hint under the
+  composer reads "Enter to send, Shift+Enter for new line, Ctrl+J to toggle"
+  (⌘J on a Mac); the top-bar button's tooltip shows it too.
+
+## D150 — Starter questions follow the page; "Tell me about this lead/deal" (2026-12-02)
+
+- The empty state's "Your data" starters are chosen by the route, with no AI
+  call: /leads "Which leads need attention today?", /deals "Which deals
+  close this month?", /tasks (My Tasks) "What's overdue for me?", /reports
+  "How much revenue did we win last quarter?", a lead or deal page "Tell me
+  about this lead" / "…deal". The page's question comes first, then the
+  general set (overdue, leads needing attention, deals closing this month,
+  pipeline by stage), four cards in all, no repeats. The "How to use the
+  CRM" group is unchanged.
+- On a lead or deal page (`/leads/<uuid>`, `/deals/<uuid>`; not
+  `/leads/import`) every question carries `context: { recordType, recordId }`
+  taken from the URL only, never text from the page. The request schema
+  gains this optional field (`assistantContextSchema`); the response shape is
+  unchanged.
+- The server (`verifiedCurrentRecord`) uses it only when the role may read
+  that kind of record and a record with that id exists in the user's
+  organisation; otherwise it is ignored silently (no error, so nothing
+  reveals whether another organisation's id exists). A verified record adds
+  a short CURRENT PAGE section to the system prompt with the type and id
+  only, telling the model to call `get_record` for "this lead". Record data
+  still reaches the model only through the permission-checked tool. Tested
+  for this organisation, another organisation, a wrong type, a missing id
+  and a role without read access.
+
+## D151 — Aira panel design rules (2026-12-02)
+
+- Calm and professional: theme tokens only, one accent (moss `primary`;
+  the AI badge keeps its existing clay-soft label), thin borders, soft
+  shadows, no glows, big gradients, bouncing, confetti, emoji or sounds;
+  never opens by itself. Motion 150–250ms ease-out, all of it off under
+  prefers-reduced-motion. The `animate-in` utility classes used by the
+  shadcn dialogs are not defined in this app (no animation plugin), so the
+  panel and launcher use their own small keyframes in `globals.css`.
+- Panel: Radix Dialog, 440px from the right on desktop, full screen on
+  phones, `shadow-lg`, thin left border, a very light backdrop (ink at 10%),
+  slides in over 200ms.
+- Header: a small mark (rounded square, primary-soft, icon), "Aira" with the
+  AI badge, the muted line "Read-only. Looks things up, never changes your
+  data.", then New chat and Close as quiet icon buttons with tooltips.
+- Empty state: "Hi <first name>, I'm Aira" (from the signed-in user), one
+  line on what it can do, starter cards in a grid (two columns from the
+  `sm` width; icon, text, subtle border, 2px hover lift) under the muted
+  headings "Your data" and "How to use the CRM".
+- Messages: the user's on the right in a primary-soft tint; Aira's on the
+  left with a tiny mark, on a surface bubble with relaxed line height.
+  Answer text is parsed into paragraphs, bullet lists, numbered steps and
+  **bold** spans, all as plain strings that React escapes: HTML from the
+  model is shown as text, never rendered (tested with `<b>`, `<img
+  onerror>` and `<script>`).
+- Waiting: three shimmering skeleton lines in Aira's bubble and a muted
+  "Aira is working on it" status line; the send button shows a spinner.
+- Record chips: pills with the type icon and a subtle per-type tint from the
+  chart series (never the clay accent; the text stays ink), hover and focus
+  states, long names truncated. Under each answer a muted "Sources: Leads,
+  Deals" line and Copy as a quiet icon button that reads "Copied" for 1.5s.
+- Composer: a rounded field that grows to about five lines, a round send
+  button (disabled and loading states), the hint line, a character counter
+  only within 200 of the 1,000 limit, and "AI-generated, please review." in
+  small muted text.
+- Scrolling: new messages scroll into view only while the reader is at the
+  end; scrolled up, a small "Jump to latest" button appears instead.
+- Errors: calm inline cards with an icon and one sentence: limit reached,
+  AI busy, AI off (no Retry: retrying cannot help) and "Couldn't reach the
+  server" for network failures, each other one with Retry. The limit card
+  says "Try again later": the server does not send a reset time.
+
+## D152 — D147–D151: where the build differs from the request (2026-12-02)
+
+- The docs and README name the assistant in prose; only code is guaranteed
+  to read the constant (tests scan code, not Markdown).
+- The limit message cannot say when it resets: the limits are rolling
+  windows and the error response has no reset time. Adding one would change
+  the API's error shape, which the request kept fixed; it says "try again
+  later".
+- "One slow pulse ring": one ring that pulses slowly three times on the
+  first visit, then stops for good.
+- No bottom bar exists, so "above any bottom bar" needs nothing today. The
+  toasts were moved up (not the launcher) and the page gets bottom padding.
+- The record context goes with every question asked on a lead or deal page,
+  not only with the "Tell me about this…" starter, so typed questions like
+  "who owns it?" work too.
+- The general starters went from six to four for a tidy 2×2 grid; "How many
+  leads came from the website this week?" is no longer a starter, and the
+  revenue question now leads on Reports.
+- Copy no longer shows a success toast; the button itself says "Copied".
+- Tooltips use Radix Tooltip from the already-installed `radix-ui` package
+  (no new dependency).
+
+## D153 — Aira's mascot: one component, exact shapes (2026-12-02)
+
+The launcher's sparkle icon is replaced everywhere for the assistant by a
+minimal outline "bot" face, `<AiraMark />` in
+`apps/web/components/ai/aira-mark.tsx`. It is drawn exactly to the agreed
+shapes on a 48x48 grid (fill none, stroke currentColor, round caps and
+joins), and a test checks each attribute:
+
+- head `<rect x="9" y="14" width="30" height="24" rx="11" />`
+- ears `M11 19 L12 8 L20 14` and `M37 19 L36 8 L28 14`
+- eyes: circles at (18, 26) and (30, 26), r 3.6
+- pupils: circles at (18.8, 26.6) and (30.8, 26.6), r 1.2, filled with
+  currentColor, no stroke
+- smile `M20.5 32.5 Q24 35.5 27.5 32.5`
+
+The eyes and pupils are grouped so they can move. Props: `size`,
+`strokeWidth` (default 2.4 up to 32px, 2 up to 64px, 1.5 above, so the line
+looks the same weight at every size), `state` ("idle" | "thinking") and
+`animated`. It uses currentColor only; each container sets `text-ink`, so it
+follows both themes (ink on surface is far above 3:1). It is `aria-hidden`:
+the button or heading beside it carries the name.
+
+Where it appears: the launcher (34px in the 62px circle, 26px on phones,
+blinking), the top-bar button (20px, still), the panel header (32px,
+blinking; thinking while a question loads), the empty chat state (104px,
+stroke 1.5, centred, blinking), each answer's avatar (24px, still), the
+waiting skeleton's avatar (24px, thinking) and the welcome card (20px,
+still). The small "AI" text badge stays.
+
+## D154 — Aira's expressions: blink and thinking glance, CSS only (2026-12-02)
+
+- Blink: idle + `animated` + motion allowed adds `gs-aira-blink` to the eye
+  group: a 6s cycle in which the eyes close (scaleY 0.1) and open again in
+  about 200ms.
+- Thinking: `state="thinking"` sits the eye group 0.8 units up and adds
+  `gs-aira-glance` to the pupils (±1.2 units, 1.6s loop). The thinking state
+  animates whether or not `animated` is set, so the still avatar in the
+  waiting skeleton can still think.
+- prefers-reduced-motion: none of these classes; a still idle face. The
+  "Aira is working on it" line stays the loading indicator.
+- CSS keyframes with `transform-box: fill-box; transform-origin: center`,
+  no animation library and no per-frame rendering.
+
+## D155 — The launcher's radar: quiet and scheduled (2026-12-02)
+
+Two 1px rings in the primary (moss) colour, starting at 30% opacity, sit
+behind the launcher and take its shape (capsule, or a circle on a phone).
+Each widens by 18px while fading to 0 over 4.5s; the second starts 1.2s
+after the first.
+
+- Schedule: it plays twice 1.5s after load, then once every 30 seconds,
+  never continuously. A run ends on the later ring's `animationend`; the
+  next play remounts the rings. No infinite CSS animation.
+- It never plays while the panel is open, the launcher is hovered or
+  focused, the tab is hidden (`document.hidden`) or the welcome card is
+  showing (or due). A play that falls in one of those moments is skipped,
+  not queued. Hovering, focusing or opening mid-play stops it.
+- Every timer is cleared on unmount. Under reduced motion there is no
+  radar and no timer at all.
+- The rings grow by animating `inset`: a scale would stretch a capsule
+  unevenly. That is two small elements for 4.5s, twice a minute at most.
+- Colour: the app's one interactive accent is primary (moss). Clay is the
+  brand accent for rare brand moments and the focus ring, so it is not used.
+
+## D156 — The launcher capsule (2026-12-02)
+
+This replaces D148's round button that widened into a pill.
+
+- Desktop: a 52px fully rounded capsule at the bottom right, in the surface
+  token. It has a 1px border a little firmer than the hairline (`line` is
+  decorative only and this edges a control) and a soft layered shadow
+  (`--shadow-sm` plus `--shadow-md`). The left padding is 58px so a 62px
+  circle (same surface and border, holding the mascot) overlaps the left
+  end at -14px.
+- Text: "Ask Aira" (14px, medium) over a muted 11px line, "Your CRM
+  assistant". On a lead or deal page that line reads "Ask about this lead"
+  or "Ask about this deal" (`launcherSubtitle`).
+- Keycap: "Ctrl J", or "Cmd J" on a Mac (`keycapLabel`). It is not rendered
+  on a touch screen (`(pointer: coarse)`) and is hidden below 768px.
+- Phones (below 640px): only the 44px round mark, no text and no keycap.
+  It keeps the aria-label and is safe-area aware. Phone and touch are read
+  with `matchMedia` (`useMediaQuery`), so the DOM matches the screen and
+  tests can check it.
+- Hover or focus: lifts 1px and the border firms a little (200ms ease-out);
+  clear focus ring. Under reduced motion there is no lift.
+- Unchanged from D148/D149: the same panel, one conversation, `hidden`
+  while the panel is open (on the wrapper, `data-testid="aira-dock"`),
+  hidden when printing, gone when AI is off, the flag is off or the user
+  lacks `ai:use`. Also unchanged: Ctrl/Cmd+J, Esc, aria-label from the
+  constant, aria-expanded, z-40 below the panel and dialogs, and toasts
+  and page padding clear of it.
+
+## D157 — The first-visit welcome card (2026-12-02)
+
+This replaces D148's first-visit pulse ring.
+
+- A 250px card in the capsule's surface style sits above the launcher. It
+  appears once ever, 1.5s after load, fading and rising 8px over 300ms
+  (no rise under reduced motion, but it still appears).
+- Content: the small mascot, "Hi, I'm Aira", one line ("Ask about your
+  leads, deals and tasks, or how any part of the CRM works."), the first
+  two page-aware starters as chips, and a labelled close button ("Close
+  welcome message").
+- It never opens the panel itself. A chip opens the panel and sends its
+  question.
+- It goes away on its close button, Esc, a click anywhere outside it, the
+  panel opening (from anywhere), or after 12s.
+- Remembered in localStorage under `growspark.airaWelcomeSeen`, with every
+  access in try/catch. It is marked when the card appears. Blocked storage
+  counts as seen, so a browser that cannot remember is never greeted on
+  every load.
+- Not shown on phones. The radar's first play waits until the card is gone.
+- `growspark.airaLauncherSeen` (D148's pulse) is no longer read or written.
+
+## D158 — D153–D157: where the build differs from the request (2026-12-02)
+
+- "Accent colour" for the radar is primary (moss), the app's one
+  interactive accent, not the clay brand accent (D155).
+- "Primary text token" for the mascot is `--ink`. There is no separate
+  "raised surface" token, so the capsule and card use `--surface` with the
+  shadow tokens.
+- The capsule border mixes in some `line-strong`: a plain `line` hairline
+  is decorative only in the design system and too faint to edge a control.
+- The blink is a looping 6s CSS animation. The "no infinite animation" rule
+  is kept for the radar, as asked.
+- The thinking glance runs on marks that are otherwise still (the skeleton
+  avatar), since the request asks for the skeleton avatar to think.
+- The welcome card also closes on Esc, and it still appears under reduced
+  motion (only its motion is off).
+- The keycap is hidden below 768px ("narrow screens") as well as on touch.
+- A radar play that falls while blocked is skipped, not queued. An
+  interrupted play does not resume until the next 30-second tick.
+- The product guide's description of the launcher (part of the prompt) now
+  says "the floating button at the bottom right" instead of "the round
+  button"; the prompt snapshot was updated.
+
+## D159 — Aira's mascot becomes an "assistant bot" (2026-12-02)
+
+This replaces D153's shapes (the cat ears are gone). The component, props,
+sizes, places and blink are unchanged (`AiraMark` in
+`apps/web/components/ai/aira-mark.tsx`). It is drawn exactly on the 48x48
+grid (fill none, stroke currentColor, round caps and joins):
+
+- head `<rect x="9" y="16" width="30" height="22" rx="10" />`
+- antenna `M24 16 L24 9`, with a circle at (24, 7), r 2.2
+- earpieces: rects at x 4 and x 40 (y 23, 4 by 9, rx 2)
+- eyes: circles at (18, 27) and (30, 27), r 3.6
+- pupils: circles at (18.8, 27.6) and (30.8, 27.6), r 1.3, filled with
+  currentColor, no stroke
+- smile `M20.5 33.5 Q24 36.5 27.5 33.5`
+
+The whole drawing sits in one group (`gs-aira-head`) so it can tilt; the
+eyes and pupils are grouped for the blink. The stroke-by-size rule (2.4,
+2, 1.5), currentColor only, `aria-hidden` and theme-following are as in
+D153. A test checks every attribute and that no old ear path remains.
+
+## D160 — A clearly visible thinking state (2026-12-02)
+
+This replaces D154's "eyes up and a small glance". While a question loads:
+
+- The head group tilts -5deg to +5deg around (24, 40): `transform-box:
+  view-box; transform-origin: 24px 40px`, 2.4s ease-in-out loop.
+- The eyes widen from r 3.6 to r 4.2. The pupils grow to r 1.5, sit
+  centred in the eyes, and glance ±1.5 units over 1.6s, ease-in-out.
+  At the heaviest line (2.4) the eye stroke's inner edge is at
+  4.2 − 1.2 = 3.0 and a glancing pupil reaches 1.5 + 1.5 = 3.0, so it
+  touches the ring but never crosses it. `glanceStaysInsideEye()` states
+  this and a test checks it.
+- The smile becomes a short straight line, `M21 33.5 L27 33.5`.
+- Beside the mark, the text "Aira is working on it" (`WORKING_LABEL`) is
+  followed by three small dots that fade in turn (opacity 0.2 to 1, 1.2s
+  loop, 0.2s apart; `WorkingDots`). This appears in the waiting bubble (the
+  `role="status"` line) and in the panel header, where it replaces the
+  subtitle visually. The subtitle stays for screen readers, and the header
+  line is `aria-hidden` so it is announced only once.
+- The waiting bubble's avatar is 32px (answers keep 24px).
+- prefers-reduced-motion: no tilt, glance or dot animation (the dots are
+  still); the eyes stay as at rest. The straight mouth is the only change,
+  so thinking still shows without motion.
+- CSS classes only (`gs-aira-tilt`, `gs-aira-glance`, `gs-aira-dot`); no
+  per-frame rendering, no library.
+
+## D161 — Radar: wider, slightly stronger, visible in both themes (2026-12-02)
+
+This updates D155's look; the schedule is unchanged.
+
+- Each ring widens about 30px (was 18) while fading from 0.4 (was 0.3) to
+  0 over 5.5s, ease-out. The rings are 1.5px wide, and the second starts
+  1.5s after the first.
+- These values live once, in `RADAR` in `aira-launcher.tsx`. They reach
+  `globals.css` as custom properties on the launcher's wrapper
+  (`--gs-radar-spread`, `--gs-radar-opacity`, `--gs-radar-width`,
+  `--gs-radar-duration`, `--gs-radar-delay`).
+- Colour, checked against the page canvas (`--bg`) at the 0.4 start:
+
+  | Token | Light | Dark |
+  |---|---|---|
+  | moss `--primary` | 1.88:1 (washed out) | 2.42:1 |
+  | `--primary-hover` | 2.01:1 | 2.66:1 |
+
+  Light uses the deeper `--primary-hover` step and dark keeps `--primary`
+  (`--gs-aira-radar`), so the rings start near 2:1 in both: visible, still
+  faint. Clay stays reserved for brand moments and the focus ring.
+
+## D162 — Panel subtitle "Read-only assistant"; wider welcome card (2026-12-02)
+
+- The header's second line is now "Read-only assistant"
+  (`ASSISTANT_SUBTITLE` in `lib/assistant-presentation.ts`). It no longer
+  truncates when the New chat button shows. The line it replaces ("Looks
+  things up, never changes your data") is covered by the empty state and
+  the user guide.
+- The welcome card is 280px wide (was 250px), so its sentence wraps less.
+- The product guide's launcher sentence mentions no cat or ears ("the
+  floating button at the bottom right"), so it is unchanged.
+
+## D163 — D159–D162: where the build differs from the request (2026-12-02)
+
+- Under reduced motion the thinking eyes stay at rest (r 3.6, pupils
+  off-centre), because the request says the straight mouth is the only
+  change. With motion allowed they widen as asked.
+- The dots are still (not hidden) under reduced motion.
+- In the header, the working line replaces the subtitle only visually; the
+  subtitle text stays for screen readers. The header line is
+  `aria-hidden` so the bubble's status line is the one announcement.
+- The pupils at the far point of the glance touch the eye ring's inner
+  edge at the heaviest stroke (3.0 = 3.0) rather than leaving a gap; they
+  never cross it.
+- The waiting avatar (32px) is 8px wider than the answer avatar (24px), so
+  the bubble's left edge shifts by 8px when the answer replaces it.
+- The antenna tip is an outline circle: the request gives no fill for it.

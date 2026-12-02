@@ -345,6 +345,9 @@ export {
   followUpRequestSchema,
   followUpModelOutputSchema,
   followUpResponseSchema,
+  AI_ASSISTANT_NAME,
+  ASSISTANT_CONTEXT_TYPES,
+  assistantContextSchema,
   ASSISTANT_MAX_MESSAGES,
   ASSISTANT_QUESTION_MAX,
   ASSISTANT_PRIOR_ANSWER_MAX,
@@ -379,6 +382,7 @@ export type {
   AssistantToolName,
   AssistantLinkType,
   AssistantRequest,
+  AssistantContext,
   AssistantLink,
   AssistantResponse,
 } from './ai.js';

@@ -1,10 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { AI_ASSISTANT_NAME } from '@growspark/shared';
 import { describe, expect, it } from 'vitest';
 import { GUIDE_MODULES, PRODUCT_GUIDE } from '../../src/modules/ai/assistant/product-guide.js';
 import { buildAssistantSystemPrompt } from '../../src/modules/ai/assistant/prompt.js';
 
 /**
- * D142: the product guide in Ask AI's system prompt must stay in step with
+ * D142: the product guide in the assistant's system prompt must stay in step with
  * the real app. Adding a sidebar module without updating the guide, or
  * describing a module the app does not have, fails here.
  */
@@ -63,7 +64,8 @@ describe('product guide', () => {
       'LEAD SCORE',
       'Set priority',
       'Draft message with AI',
-      'Ask AI',
+      `${AI_ASSISTANT_NAME} (this assistant)`,
+      'Ctrl+J',
       'ROLES',
       'ABOUT THE APP',
     ]) {

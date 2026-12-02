@@ -216,7 +216,7 @@ there is no path where hiding a button is the actual security control.
 ## AI features
 
 Optional, off by default, and the CRM works the same without them. Plan and
-decisions: `docs/decisions.md` D106–D146.
+decisions: `docs/decisions.md` D106–D163.
 
 **Built so far:** the shared AI foundation and **Draft message with AI** on lead
 and deal pages: an Email | WhatsApp switch, a purpose and tone, an editable draft
@@ -254,7 +254,9 @@ dialog with progress, results and Continue. Today has "Hot leads needing
 attention"; Reports has "Lead quality" (bands and average score by source,
 scored leads only). None of these make an extra AI call.
 
-**Ask AI** (D134–D141): an "Ask AI" button in the top bar opens a side panel
+**Aira, the CRM assistant** (D134–D141, D147–D163): the "Ask Aira" button in
+the top bar, the floating launcher at the bottom right, or Ctrl+J (Cmd+J on a
+Mac) opens a side panel
 that answers questions about leads, deals, the pipeline, revenue and tasks
 ("Which deals close this month?", "What's overdue for me?"), with chips that
 open the records it found. It is **read-only**: the model can only ask for one
@@ -266,9 +268,27 @@ phone, enquiry text or notes. At most 4 lookup rounds per question, then one
 final answer; if the AI fails after something was found, our code answers with
 what was found. Links come only from the lookups, never from the model's text.
 Nothing about the conversation is stored (closing the panel keeps it; a refresh
-or "New chat" clears it).
+or "New chat" clears it). The name is one constant, `AI_ASSISTANT_NAME` in
+`packages/shared/src/ai.ts` (D147); tests fail if it, or the old "Ask AI"
+label, is written anywhere else in the code. The starter questions follow the
+page; on a lead or deal page the panel sends only that record's type and id,
+which the server checks before use (D150).
 
-Ask AI also answers **how-to and product questions** ("how do I convert a
+Aira has a small outline "assistant bot" mascot (head, antenna,
+earpieces), `AiraMark` in `apps/web/components/ai/aira-mark.tsx`. It is
+drawn to fixed shapes in currentColor (D159) and blinks when idle (D154).
+While a question loads it tilts its head, widens its eyes, glances and
+straightens its mouth, next to "Aira is working on it" with three fading
+dots; under reduced motion only the mouth changes (D160). The launcher is a
+capsule with the mascot in a circle, "Ask Aira", a page-aware second line and
+a Ctrl J / Cmd J keycap; on phones it is just the round mark (D156). A quiet
+radar of two thin rings (D161) plays twice after load, then once every 30
+seconds, never while the panel is open, the launcher is hovered or focused, or
+the tab is hidden (D155). On a first visit a small
+welcome card offers two starter questions once and never opens the panel by
+itself (D157). Under reduced motion none of it moves.
+
+Aira also answers **how-to and product questions** ("how do I convert a
 lead?", "what is the Reports module for?") from a built-in guide to the app
 (`apps/api/src/modules/ai/assistant/product-guide.ts`, about 2,200 tokens, part
 of the system prompt), so such a question costs one AI call and no lookups
@@ -289,7 +309,7 @@ by the web app.
 | `AI_PROVIDER` | `gemini` (default) or `fake` (tests force this). |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | From Google AI Studio. The model id is config, never hard-coded. |
 | `AI_TIMEOUT_MS` | Give up on one call after this long (default 20000). |
-| `AI_USER_HOURLY_LIMIT`, `AI_ORG_DAILY_LIMIT` | Our own caps, counted from the database (defaults 30 and 400). An Ask AI question only starts when there is room for 5 calls. |
+| `AI_USER_HOURLY_LIMIT`, `AI_ORG_DAILY_LIMIT` | Our own caps, counted from the database (defaults 30 and 400). An assistant question only starts when there is room for 5 calls. |
 | `AI_ORG_MINUTE_LIMIT` | All AI calls of the organisation in any 60 seconds, every feature together (default 12). Over it: "AI is busy. Try again in a minute." (`AI_ORG_BUSY`). |
 
 If the key or model is missing the API still starts; AI endpoints answer

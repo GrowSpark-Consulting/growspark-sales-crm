@@ -1,5 +1,5 @@
 /**
- * The built-in product guide for Ask AI (D142). Static text that goes into
+ * The built-in product guide for the assistant (D142). Static text that goes into
  * the assistant's system prompt, so a how-to question is answered with no
  * tool call (one model call in total). Written from the real app: the web
  * routes, the sidebar (apps/web/components/app-shell.tsx), the permission
@@ -10,6 +10,7 @@
  * GUIDE_MODULES, if a module here has no page in the web app, or if the
  * guide grows past its size budget.
  */
+import { AI_ASSISTANT_NAME } from '@growspark/shared';
 
 export interface GuideModule {
   /** Exactly the sidebar label. */
@@ -164,7 +165,7 @@ Score 0-100 on the lead page: Hot 70-100, Warm 40-69, Cold 0-39. It is a rules s
 AI FEATURES (only when AI is switched on)
 - Draft message with AI (lead and deal pages): Email or WhatsApp, a purpose and tone, an editable draft; Copy, Open in mail, Open WhatsApp or Save as note. The CRM never sends anything.
 - Lead scoring: see LEAD SCORE.
-- Ask AI (this assistant): answers questions about your CRM data and how to use the app. Read-only: it cannot create, change or delete anything.
+- ${AI_ASSISTANT_NAME} (this assistant): the Ask ${AI_ASSISTANT_NAME} button in the top bar, the floating button at the bottom right (on a lead or deal page it says "Ask about this lead/deal"), or Ctrl+J (Cmd+J on a Mac). Answers questions about your CRM data and how to use the app; on a lead or deal page it can tell you about that record. Read-only: it cannot create, change or delete anything.
 
 NOT IN THIS VERSION
 No forgot-password email, no emails at all, no product catalogue, no Excel import (save as CSV), no custom fields or saved filters, no PDF reports, no calendar view, no bulk edit or bulk reassign (only bulk AI scoring), no notification settings.`;

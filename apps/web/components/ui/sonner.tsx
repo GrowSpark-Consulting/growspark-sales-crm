@@ -17,6 +17,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
+      // Toasts sit above the floating assistant launcher at the bottom right (D148), not on top of it.
+      offset={{ bottom: 88, right: 24 }}
+      mobileOffset={{ bottom: 72, right: 16 }}
       icons={{
         success: <CircleCheckIcon className="size-4" />,
         info: <InfoIcon className="size-4" />,

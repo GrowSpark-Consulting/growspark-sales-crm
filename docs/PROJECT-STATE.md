@@ -2061,6 +2061,23 @@ skipping D3/D5, presumably reserved in the user's own roadmap).
 - D144 — `count_text` on every tool result; the model states only counts from tool results
 - D145 — Rewritten system prompt: per-message routing (data / how-to / greeting / unrelated), informal wording and Hinglish, follow-ups, one clarifying question, no verbatim reveal; two how-to starters
 - D146 — Differences from the follow-up request (2 rows per type with no type, role in the prompt, size measured in characters)
+- D147 — The assistant is "Aira"; the name lives only in `AI_ASSISTANT_NAME` (packages/shared); tests fail on "Ask AI" or a literal name in code; greeting rule (no "I'm doing well")
+- D148 — Floating launcher: round, bottom right, pill on hover/focus, rise-in once, first-visit pulse (`growspark.airaLauncherSeen`), hidden while open and in print, z-40, toasts lifted, main bottom padding
+- D149 — Ctrl+J / Cmd+J toggles the panel, not while typing in another field
+- D150 — Route-aware starters; on a lead/deal page the request carries `context: { recordType, recordId }`, checked by the server (permission + organisation) or ignored
+- D151 — Aira panel design rules (header, greeting, starter cards, bubbles, escaped answer text, skeleton, chips, Copied, composer, Jump to latest, error cards, motion)
+- D152 — Differences from the Aira request (no reset time, pulse x3, toasts moved, context on every question, four starters)
+- D153 — Aira's mascot: one `AiraMark` component (`components/ai/aira-mark.tsx`), exact outline shapes, currentColor only; replaces the sparkle everywhere for the assistant
+- D154 — Mascot expressions: blink every ~6s (idle + animated), thinking glance while a question loads; none under reduced motion; CSS only
+- D155 — Launcher radar: two thin primary rings, twice 1.5s after load then once every 30s; skipped while open, hovered, focused, tab hidden or welcome card showing; no radar under reduced motion
+- D156 — Launcher capsule (replaces D148's round pill): 52px capsule, 62px mascot circle, "Ask Aira" plus a page-aware second line, Ctrl J / Cmd J keycap; phones get only the 44px mark
+- D157 — First-visit welcome card (replaces D148's pulse): once ever (`growspark.airaWelcomeSeen`), two starter chips, never opens the panel by itself; not on phones
+- D158 — Differences from the mascot request (moss radar, ink mascot, firmer border, looping blink, Esc on the card, keycap below 768px)
+- D159 — Mascot becomes an "assistant bot" (head, antenna, earpieces, eyes, pupils, smile; exact shapes; whole drawing in a tilt group); replaces D153's cat shapes
+- D160 — Thinking state: head tilt ±5deg around (24, 40), eyes widen to r 4.2 with centred pupils glancing ±1.5, straight mouth, "Aira is working on it" plus fading dots, 32px waiting avatar; reduced motion keeps only the straight mouth
+- D161 — Radar: 30px spread, 0.4 start, 1.5px, 5.5s, second ring 1.5s later (`RADAR` in aira-launcher.tsx); light uses `--primary-hover`, dark `--primary` (about 2:1 at the start in both); schedule unchanged
+- D162 — Panel subtitle "Read-only assistant" (`ASSISTANT_SUBTITLE`); welcome card 280px
+- D163 — Differences from the polish request (reduced-motion eyes at rest, still dots, header line aria-hidden, pupil touches the ring)
 
 ## 10. Gotchas and lessons learned
 
@@ -2554,7 +2571,8 @@ skipping D3/D5, presumably reserved in the user's own roadmap).
   column and the pipeline board's card subtitle look names up from the first
   100 companies only (needs the company name on deal list responses — the
   user's call). Resume prompt: `docs/DAY-6B-HANDOVER-PROMPT.md`.
-- **AI Day 3 (Ask AI) is built (2026-12-02, D134–D141), not committed.**
+- **Aira (D147–D163) is built (2026-12-02), not committed**: the assistant renamed, Ctrl+J, page-aware starters, the panel redesign, then the mascot, capsule launcher, radar and welcome card (D153–D158), then the assistant-bot mascot, visible thinking state, wider radar and subtitle (D159–D163). Next: the user's browser check (both themes, phone width, reduced motion, keyboard, blink, thinking glance, radar timing, welcome card), then commit. No migration.
+- **AI Day 3 (Ask AI) was built (2026-12-02, D134–D141) and committed with its follow-up (D142–D146).**
   Next: the user's real-key browser check (session log 2026-12-02), review,
   commit, add `AI_ORG_MINUTE_LIMIT` in Render (optional; default 12), push,
   verify on staging (`/api/v1/ai/status` must say `assistant: true`). No
@@ -2568,6 +2586,7 @@ skipping D3/D5, presumably reserved in the user's own roadmap).
 
 ## 14. Open questions and unverified items
 
+- **Aira (D147–D163) has not been seen in a browser** (including the bot mascot's tilt and glance at 32px, and the radar's visibility on the light canvas). Component tests cover behaviour (visibility, capsule text and keycap, phone mark, Ctrl+J, Esc, reduced-motion classes, mascot shapes and expression classes, radar schedule with fake timers, welcome card, page starters, record context, greeting, skeleton, Jump to latest, Copied, escaping, error cards), but not the look: both themes, phone width and safe areas, the capsule and its overlapping circle, the blink and glance, the radar rings, the welcome card, the slide-in, the toast position against the launcher, and real screen-reader output. The real model's use of the CURRENT PAGE section ("Tell me about this lead") is also unverified.
 - **Ask AI follow-up (D142–D146) is tested with the fake provider only.** How well the real model routes how-to versus data questions, copes with Hinglish and typos, asks clarifying questions and follows up is for the user's real-key check (session log 2026-12-02, follow-up).
 - **AI Day 3 (Ask AI, D134–D141) has not been clicked through in a browser, and no real Gemini call has run the tool loop.** (Update 2026-12-02: the user confirmed a two-round deal question worked with the real key, so the thought-signature fix holds.) The thought-signature fix (D134) is proven only against the SDK's documented response shape with a fake client; a real Gemini 3 model must answer a question that needs two tool rounds (see the 2026-12-02 session log for the exact checks). Also unverified: the panel in both themes and at phone width, focus/Esc behaviour with a real screen reader, and how often the free tier's per-minute quota cuts a question short. No migration; no new dependency.
 - **The lead scoring UI upgrade (D121–D133) has not been clicked through in a browser either**: gauge animation and glow, hover cards (Radix HoverCard inside table rows), the donut, the batch dialog, the drawer, both themes and narrow widths are unit/component-tested only. No migration; no new dependency.
@@ -4275,3 +4294,79 @@ log just records that a session happened and what it covered.
   it.
 - **For the user to try with the real key**: see the final report of this
   session (how-to questions, Hinglish, vague questions, follow-ups).
+
+### 2026-12-02 (AI integration, Day 3 polish) — Aira: one name, a floating launcher, a calmer panel (D147–D152)
+
+- The assistant is now **Aira**; the name lives only in `AI_ASSISTANT_NAME`
+  (`packages/shared/src/ai.ts`) and both apps read it (D147). Source-scan
+  tests fail on "Ask AI" or a literal name; a web test swaps the constant
+  and checks every label follows. The prompt no longer lets the model talk
+  about its feelings on "hey".
+- **Floating launcher** at the bottom right (D148), **Ctrl+J / Cmd+J**
+  (D149), **page-aware starters** with a server-checked record context on
+  lead and deal pages (D150), and the **panel redesign** (D151):
+  `components/ai/aira-assistant.tsx` (was `ask-ai-panel.tsx`),
+  `aira-launcher.tsx`, `aira-conversation.tsx`, `components/ui/tooltip.tsx`,
+  `hooks/use-reduced-motion.ts`, keyframes and chip tints in `globals.css`.
+  Toasts lifted above the launcher; `main` has bottom padding.
+- API: optional `context` on the request (`assistantContextSchema`),
+  `verifiedCurrentRecord`, a CURRENT PAGE prompt section; response shape
+  unchanged. No migration, no dependency, no permission change.
+- Verification: `pnpm typecheck` clean; `pnpm lint` 0 errors (the same 3 old
+  warnings); apps/api 972/972 (116 files); apps/web 430/430 (45 files).
+  Nothing committed or pushed; nothing run against staging; no `.env` read
+  or edited.
+
+### 2026-12-02 (AI integration, Day 3 polish 2) — Aira's mascot, capsule launcher, radar and welcome card (D153–D158)
+
+- **Mascot**: `components/ai/aira-mark.tsx` (`AiraMark`), exact outline
+  shapes, currentColor only, stroke by size (D153). It blinks when idle and
+  animated, and glances while a question loads (D154). It is used in the
+  launcher, top bar (still), panel header, empty state (104px), answer
+  avatar, skeleton avatar (thinking) and welcome card. No sparkle icon is
+  left for the assistant.
+- **Launcher** rewritten as a capsule with an overlapping mascot circle, a
+  page-aware second line and a Ctrl J / Cmd J keycap; phones get only the
+  round mark (D156).
+- **Radar** on timers (twice after load, then every 30s, skipped while
+  open, hovered, focused, hidden or welcoming; none under reduced motion)
+  (D155).
+- **First-visit welcome card** with two starter chips, once ever under
+  `growspark.airaWelcomeSeen`; it replaces the pulse (D157).
+- `hooks/use-reduced-motion.ts` gains `useMediaQuery` (phone and touch
+  queries). `lib/assistant-presentation.ts` gains `keycapLabel`,
+  `launcherSubtitle` and the welcome flag helpers; the launcher-seen helpers
+  are gone. `globals.css` has the mark, capsule, radar and welcome styles;
+  the pulse keyframes are removed.
+- The product guide's launcher sentence was updated (prompt snapshot
+  refreshed). No other API change, no migration, no dependency.
+- New tests: `tests/components/aira-mark.test.tsx`,
+  `tests/components/aira-launcher.test.tsx`; mark-placement, thinking and
+  welcome-chip tests in `aira-assistant.test.tsx`; helper tests in
+  `assistant-presentation.test.ts`.
+- Verification: `pnpm typecheck` clean; `pnpm lint` 0 errors (the same 3 old
+  warnings); apps/api 972/972 (116 files); apps/web 460/460 (47 files).
+  Nothing committed or pushed; nothing run against staging; no `.env` read
+  or edited.
+
+### 2026-12-02 (AI integration, Day 3 polish 3) — assistant-bot mascot, visible thinking, wider radar (D159–D163)
+
+- `AiraMark` redrawn as an "assistant bot" (head, antenna, earpieces, eyes,
+  pupils, smile) inside one tilt group; the cat ears are gone (D159).
+- Thinking (D160): the head tilts, the eyes widen with centred pupils that
+  glance, the mouth goes straight, and the working line has three fading
+  dots (`WorkingDots`) in the panel header and the waiting bubble. The
+  waiting avatar is 32px. Under reduced motion only the mouth changes.
+- Radar (D161): 30px spread, 0.4 start, 1.5px rings, 5.5s, a 1.5s
+  stagger, from `RADAR` via custom properties; `--primary-hover` in light
+  and `--primary` in dark so the rings stay visible. Schedule unchanged.
+- Header subtitle "Read-only assistant" and a 280px welcome card (D162).
+  The product guide needed no change (no cat or ears in it).
+- Files: `aira-mark.tsx`, `aira-assistant.tsx`, `aira-conversation.tsx`,
+  `aira-launcher.tsx`, `lib/assistant-presentation.ts`, `globals.css`;
+  tests `aira-mark.test.tsx`, `aira-launcher.test.tsx`,
+  `aira-assistant.test.tsx`, `assistant-presentation.test.ts`.
+- Verification: `pnpm typecheck` clean; `pnpm lint` 0 errors (the same 3 old
+  warnings); apps/api 972/972 (116 files); apps/web 465/465 (47 files).
+  Nothing committed or pushed; nothing run against staging; no `.env` read
+  or edited; no migration or dependency.

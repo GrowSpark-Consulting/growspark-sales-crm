@@ -3,7 +3,10 @@ import {
   ASSISTANT_MAX_CALLS_PER_QUESTION,
   ASSISTANT_MAX_TOOL_ROUNDS,
   ASSISTANT_REPLY_MAX,
+  PERMISSIONS,
   ROLES,
+  hasPermission,
+  type AssistantContext,
   type AssistantLink,
   type AssistantRequest,
   type AssistantResponse,
@@ -13,6 +16,7 @@ import { prisma } from '../../../db/prisma.js';
 import { logger } from '../../../logger.js';
 import { ApiError } from '../../../middleware/error-handler.js';
 import type { RequestContext } from '../../../lib/context.js';
+import { scoped } from '../../../lib/scoped.js';
 import { AiError } from '../errors.js';
 import { getAiProvider } from '../provider/index.js';
 import type { AiChatMessage, AiToolCall, AiToolDefinition, ChatWithToolsResult } from '../provider/types.js';
@@ -93,6 +97,29 @@ function chooseLinks(reply: string, found: AssistantLink[]): AssistantLink[] {
   return (mentioned.length > 0 ? mentioned : found).slice(0, MAX_LINKS);
 }
 
+/**
+ * The record page the user is on (D150). Only the type and id come from the
+ * browser; the record is used only if this role may read that kind of record
+ * and it belongs to this organisation. Otherwise it is ignored silently (no
+ * error, so the answer never reveals whether some other organisation's id
+ * exists).
+ */
+export async function verifiedCurrentRecord(
+  ctx: RequestContext,
+  context: AssistantContext | undefined,
+): Promise<{ type: AssistantContext['recordType']; id: string } | undefined> {
+  if (!context) return undefined;
+  const { recordType, recordId } = context;
+  const permission = recordType === 'lead' ? PERMISSIONS.LEADS_READ : PERMISSIONS.DEALS_READ;
+  if (!hasPermission(ctx.role, permission)) return undefined;
+  const where = { id: recordId, ...scoped(ctx) };
+  const found =
+    recordType === 'lead'
+      ? await prisma.lead.findFirst({ where, select: { id: true } })
+      : await prisma.deal.findFirst({ where, select: { id: true } });
+  return found ? { type: recordType, id: found.id } : undefined;
+}
+
 function fallbackReply(summaries: string[]): string {
   return ['I could not finish the answer, but here is what I found:', ...summaries.slice(0, 10).map((line) => `- ${line}`)].join('\n');
 }
@@ -106,6 +133,7 @@ export async function askAssistant(ctx: RequestContext, request: AssistantReques
     select: { name: true, timezone: true, currency: true },
   });
   const tc: ToolContext = { ctx, now, timeZone: organization.timezone, currency: organization.currency };
+  const currentRecord = await verifiedCurrentRecord(ctx, request.context);
   const system = buildAssistantSystemPrompt({
     organizationName: plain(organization.name, 80) ?? 'your organisation',
     today: todayKey(now, organization.timezone),
@@ -113,6 +141,7 @@ export async function askAssistant(ctx: RequestContext, request: AssistantReques
     timeZone: organization.timezone,
     currency: organization.currency,
     role: ctx.role === ROLES.ADMIN ? 'Admin' : 'Staff',
+    ...(currentRecord ? { currentRecord } : {}),
   });
   const tools: AiToolDefinition[] = ASSISTANT_TOOLS.map(({ name, description, parameters }) => ({ name, description, parameters }));
 

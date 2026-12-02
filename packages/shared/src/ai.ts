@@ -146,6 +146,14 @@ export type FollowUpRecipientResponse = z.infer<typeof followUpRecipientResponse
 
 // --- POST /ai/assistant (AI Day 3, D111, D134-D141) -------------------------
 
+/**
+ * The assistant's name (D147). The ONLY place it is written: the web app
+ * (buttons, panel, labels) and the API (system prompt, product guide) read
+ * it from here, and tests fail if the name or the old label is hard-coded
+ * anywhere else. Renaming the assistant is a one-line edit.
+ */
+export const AI_ASSISTANT_NAME = 'Aira';
+
 /** The web app keeps the last turns; the server accepts at most this many per question. */
 export const ASSISTANT_MAX_MESSAGES = 10;
 /** A user question. */
@@ -192,9 +200,22 @@ const assistantMessageSchema = z.discriminatedUnion('role', [
   z.object({ role: z.literal('assistant'), content: z.string().trim().min(1).max(ASSISTANT_PRIOR_ANSWER_MAX) }),
 ]);
 
+/**
+ * The record page the user is on (D150): only the type and id from the URL.
+ * The server checks the permission and organisation before using it and
+ * ignores it otherwise; no text from the page is ever sent.
+ */
+export const ASSISTANT_CONTEXT_TYPES = ['lead', 'deal'] as const;
+export const assistantContextSchema = z.object({
+  recordType: z.enum(ASSISTANT_CONTEXT_TYPES),
+  recordId: z.uuid(),
+});
+export type AssistantContext = z.infer<typeof assistantContextSchema>;
+
 export const assistantRequestSchema = z
   .object({
     messages: z.array(assistantMessageSchema).min(1).max(ASSISTANT_MAX_MESSAGES),
+    context: assistantContextSchema.optional(),
   })
   .refine((value) => value.messages[value.messages.length - 1]?.role === 'user', {
     message: 'The last message must be the question',

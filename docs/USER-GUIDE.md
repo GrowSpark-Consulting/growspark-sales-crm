@@ -541,6 +541,17 @@ Menu → **Settings**. Staff see only **My profile**. Admins also see an
   customer details.
 - **Nothing is deleted.** Leads, companies, contacts, deals, quotations and
   form submissions are archived and can be restored.
+- **Aira, the CRM assistant** (when AI is switched on and your role has AI
+  access). Open it with **Ask Aira** in the top bar, the floating **Ask Aira**
+  button at the bottom right (a round face on a phone), or **Ctrl+J**
+  (**Cmd+J** on a Mac); **Esc** closes it. On your first visit a small card
+  says hello with two suggested questions; it never opens the panel by
+  itself. Ask in plain words about your leads, deals, pipeline, revenue
+  and tasks ("Which deals close this month?"), or how to use the app ("How do I convert a
+  lead?"). On a lead or deal page, "Tell me about this lead" summarises that
+  record. Aira is read-only: it never changes your data, and it shows only
+  what your role may see, with links to the records. Answers are
+  AI-generated, so check anything important.
 - **Not in this version** (agreed or reported, not forgotten):
   - no "forgot password" email; an Admin resets passwords
   - no emails of any kind (notifications are in-app only)

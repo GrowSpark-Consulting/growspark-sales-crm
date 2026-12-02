@@ -10,7 +10,7 @@ import { cn } from "cn";
 import { useMe, ME_QUERY_KEY } from "@/hooks/use-me";
 import { NotificationBell } from "@/components/notifications/notification-bell";
 import { GlobalSearch } from "@/components/search/global-search";
-import { AskAiPanel } from "@/components/ai/ask-ai-panel";
+import { AiraAssistant } from "@/components/ai/aira-assistant";
 import { apiPost, ApiError } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import {
@@ -191,8 +191,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <h1 className="h1 shrink-0">{pageTitle(pathname)}</h1>
           <div className="flex flex-1 items-center justify-end gap-2">
             <GlobalSearch />
-            {/* AI Day 3: hidden unless AI is on and the user holds ai:use. */}
-            <AskAiPanel />
+            {/* The assistant's top-bar button, floating launcher and panel (D147-D151): hidden unless AI is on and the user holds ai:use. */}
+            <AiraAssistant />
             <NotificationBell />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -230,7 +230,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </DropdownMenu>
           </div>
         </header>
-        <main className="flex-1 bg-background p-6">{children}</main>
+        {/* Extra bottom padding so the floating assistant launcher (D148) never sits over a page's last controls. */}
+        <main className="flex-1 bg-background p-6 pb-24">{children}</main>
       </div>
     </div>
   );
