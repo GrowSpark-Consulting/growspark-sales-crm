@@ -8,6 +8,7 @@ import { cn } from "cn";
 import { ASSISTANT_QUESTION_MAX, type AssistantLinkType, type AssistantResponse } from "@growspark/shared";
 import { apiPost } from "@/lib/api-client";
 import {
+  HOW_TO_STARTERS,
   RECORD_TYPE_LABELS,
   STARTER_QUESTIONS,
   buildRequestMessages,
@@ -238,22 +239,32 @@ export function AskAiPanel() {
             {empty ? (
               <div className="flex flex-col gap-4">
                 <div className="space-y-1">
-                  <p className="text-sm font-medium text-ink">Ask about your leads, deals, pipeline, revenue and tasks.</p>
-                  <p className="text-sm text-ink-muted">Answers use only what you are allowed to see, with links to the records.</p>
+                  <p className="text-sm font-medium text-ink">Ask about your leads, deals, pipeline, revenue and tasks, or how to use the app.</p>
+                  <p className="text-sm text-ink-muted">Answers use only what you are allowed to see, with links to the records. Plain words are fine.</p>
                 </div>
-                <ul aria-label="Suggested questions" className="flex flex-col gap-2">
-                  {STARTER_QUESTIONS.map((question) => (
-                    <li key={question}>
-                      <button
-                        type="button"
-                        onClick={() => ask(question)}
-                        className="w-full rounded-md border border-line bg-surface px-3 py-2 text-left text-sm text-ink hover:border-line-strong hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                      >
-                        {question}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                {(
+                  [
+                    { label: "Your data", questions: STARTER_QUESTIONS },
+                    { label: "How to", questions: HOW_TO_STARTERS },
+                  ] as const
+                ).map((group) => (
+                  <section key={group.label} className="space-y-2">
+                    <h3 className="text-xs font-medium tracking-wide text-ink-muted uppercase">{group.label}</h3>
+                    <ul aria-label={`Suggested questions: ${group.label}`} className="flex flex-col gap-2">
+                      {group.questions.map((question) => (
+                        <li key={question}>
+                          <button
+                            type="button"
+                            onClick={() => ask(question)}
+                            className="w-full rounded-md border border-line bg-surface px-3 py-2 text-left text-sm text-ink hover:border-line-strong hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                          >
+                            {question}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ))}
               </div>
             ) : (
               <ol role="log" aria-label="Conversation" aria-live="polite" aria-busy={pending} className="flex flex-col gap-4">
@@ -307,7 +318,7 @@ export function AskAiPanel() {
                 onKeyDown={onKeyDown}
                 maxLength={ASSISTANT_QUESTION_MAX}
                 rows={2}
-                placeholder="Ask a question…"
+                placeholder="Ask anything about your CRM…"
                 aria-describedby="ask-ai-hint"
                 className="max-h-40 min-h-[2.75rem] resize-none"
               />

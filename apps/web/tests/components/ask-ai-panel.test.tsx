@@ -90,8 +90,10 @@ describe("Ask AI panel", () => {
     const dialog = await openPanel();
     expect(within(dialog).getByText(/Read-only/)).toBeTruthy();
     expect(within(dialog).getByText(/AI-generated, please review/)).toBeTruthy();
-    const starters = within(within(dialog).getByRole("list", { name: "Suggested questions" })).getAllByRole("button");
+    const starters = within(within(dialog).getByRole("list", { name: "Suggested questions: Your data" })).getAllByRole("button");
     expect(starters.length).toBeGreaterThanOrEqual(4);
+    const howTo = within(within(dialog).getByRole("list", { name: "Suggested questions: How to" })).getAllByRole("button");
+    expect(howTo.map((button) => button.textContent)).toEqual(["How do I convert a lead?", "What is the Reports module for?"]);
     expect(document.activeElement).toBe(within(dialog).getByRole("textbox", { name: "Your question" }));
   });
 
@@ -168,6 +170,20 @@ describe("Ask AI panel", () => {
     expect(new Set(bodies).size).toBe(1);
   });
 
+  it("a how-to starter sends that question; an answer with no records shows no chips or sources", async () => {
+    const calls = stubFetch({
+      replies: [() => Promise.resolve(jsonResponse(200, { data: { reply: "1. Set the lead to Qualified.\n2. Click Convert.", links: [], toolsUsed: [], fallback: false } }))],
+    });
+    renderPanel();
+    const dialog = await openPanel();
+    fireEvent.click(within(dialog).getByRole("button", { name: "How do I convert a lead?" }));
+    const log = await within(dialog).findByRole("log", { name: "Conversation" });
+    await within(log).findByText("Click Convert.");
+    expect(within(log).queryByRole("list", { name: "Records in this answer" })).toBeNull();
+    expect(within(log).queryByText(/Based on/)).toBeNull();
+    expect(assistantCalls(calls)[0]!.body).toEqual({ messages: [{ role: "user", content: "How do I convert a lead?" }] });
+  });
+
   it("marks an answer our server wrote from the tool results", async () => {
     stubFetch({ replies: [() => Promise.resolve(jsonResponse(200, { data: { ...ANSWER.data, fallback: true } }))] });
     renderPanel();
@@ -191,7 +207,7 @@ describe("Ask AI panel", () => {
 
     fireEvent.click(within(dialog).getByRole("button", { name: "New chat" }));
     expect(within(dialog).queryByRole("log")).toBeNull();
-    expect(within(dialog).getByRole("list", { name: "Suggested questions" })).toBeTruthy();
+    expect(within(dialog).getByRole("list", { name: "Suggested questions: Your data" })).toBeTruthy();
   });
 
   it("closes with Esc and keeps the conversation for the next open", async () => {

@@ -216,7 +216,7 @@ there is no path where hiding a button is the actual security control.
 ## AI features
 
 Optional, off by default, and the CRM works the same without them. Plan and
-decisions: `docs/decisions.md` D106–D141.
+decisions: `docs/decisions.md` D106–D146.
 
 **Built so far:** the shared AI foundation and **Draft message with AI** on lead
 and deal pages: an Email | WhatsApp switch, a purpose and tone, an editable draft
@@ -267,6 +267,17 @@ final answer; if the AI fails after something was found, our code answers with
 what was found. Links come only from the lookups, never from the model's text.
 Nothing about the conversation is stored (closing the panel keeps it; a refresh
 or "New chat" clears it).
+
+Ask AI also answers **how-to and product questions** ("how do I convert a
+lead?", "what is the Reports module for?") from a built-in guide to the app
+(`apps/api/src/modules/ai/assistant/product-guide.ts`, about 2,200 tokens, part
+of the system prompt), so such a question costs one AI call and no lookups
+(D142). A test fails if a sidebar module is added without updating the guide.
+It copes with informal wording, typos and Hinglish, follows up on earlier
+turns, asks one clarifying question when a request is truly ambiguous, and
+declines unrelated questions politely (D145). Counts come only from the
+lookups, which return exact, labelled totals per record type that match the
+list pages (D143, D144).
 
 **Turn it on (API, `apps/api/.env`):** all values are blank in
 `.env.example`; fill in your own. The key stays server-side and is never used

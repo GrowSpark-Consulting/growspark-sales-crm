@@ -13,7 +13,7 @@ import {
 import { prisma } from '../../../db/prisma.js';
 import { scoped } from '../../../lib/scoped.js';
 import type { RequestContext } from '../../../lib/context.js';
-import { search } from '../../search/search.service.js';
+import { searchRecordType } from '../../search/search.service.js';
 import { getLead, listLeads } from '../../leads/leads.service.js';
 import { getDeal, listDealSummaries } from '../../deals/deals.service.js';
 import { getContact } from '../../contacts/contacts.service.js';
@@ -115,9 +115,31 @@ const periodParam = (what: string) => ({
 });
 const dateParam = (what: string) => ({ type: 'string', description: `${what} as YYYY-MM-DD (inclusive). Overrides "period".` });
 
-function listData(rows: Record<string, unknown>[], total: number, extra: Record<string, unknown> = {}): Record<string, unknown> {
+/** [singular, plural] for count wording. */
+export type Noun = readonly [string, string];
+
+export function countNoun(count: number, noun: Noun): string {
+  return `${count} ${count === 1 ? noun[0] : noun[1]}`;
+}
+
+/**
+ * Ready-made wording for a count (D144), so the model never adds anything up
+ * itself: "5 companies in total, showing 5.", "12 leads match, showing 1-10.",
+ * "No deals match.". `what` is "in total" for an unfiltered list.
+ */
+export function countText(total: number, shown: number, noun: Noun, what: string, offset = 0): string {
+  if (total === 0) return what === 'in total' ? `No ${noun[1]} yet.` : `No ${noun[1]} ${what}.`;
+  const verb = total === 1 && what.startsWith('match') ? `matches${what.slice('match'.length)}` : what;
+  const head = `${countNoun(total, noun)} ${verb}`;
+  if (shown === 0) return `${head}; none on this page (the list ends at ${total}).`;
+  const range = offset === 0 && shown === total ? `${shown}` : `${offset + 1}-${offset + shown}`;
+  return `${head}, showing ${range}.`;
+}
+
+function listData(rows: Record<string, unknown>[], total: number, noun: Noun, extra: Record<string, unknown> = {}): Record<string, unknown> {
   const truncated = total > rows.length;
   return {
+    count_text: countText(total, rows.length, noun, 'match'),
     ...extra,
     total,
     shown: rows.length,
@@ -190,37 +212,86 @@ const TYPE_LABEL: Record<AssistantLinkType, string> = {
 
 // --- 1. search_records ----------------------------------------------------------
 
-const searchArgs = z.object({ query: z.string().trim().min(1).max(100) });
+const SEARCH_TYPES = ['lead', 'contact', 'company', 'deal', 'quotation'] as const;
+type SearchType = (typeof SEARCH_TYPES)[number];
+
+const SEARCH_NOUNS: Record<SearchType, Noun> = {
+  lead: ['lead', 'leads'],
+  contact: ['contact', 'contacts'],
+  company: ['company', 'companies'],
+  deal: ['deal', 'deals'],
+  quotation: ['quotation', 'quotations'],
+};
+
+/** "companies" / "Leads" / "quote" -> the type name. */
+function normaliseSearchType(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  const word = value.trim().toLowerCase();
+  const found = SEARCH_TYPES.find((type) => word === type || word === SEARCH_NOUNS[type][1]);
+  if (found) return found;
+  return word === 'quote' || word === 'quotes' ? 'quotation' : word;
+}
+
+const searchArgs = z.object({
+  query: z.preprocess((value) => (typeof value === 'string' && value.trim() === '' ? undefined : value), z.string().trim().min(1).max(100).optional()),
+  type: z.preprocess(normaliseSearchType, z.enum(SEARCH_TYPES)).optional(),
+  offset: z.coerce.number().int().min(0).max(10_000).default(0),
+});
 
 const searchRecords = defineTool({
   name: 'search_records',
   description:
-    'Find leads, contacts, companies, deals and quotations by name, company name or quotation number. Use it to find the id of a record the user names before calling get_record.',
+    'Count, list or find leads, contacts, companies, deals and quotations (active records, not archived). Always returns the exact total per type with ready-made wording. ' +
+    'With no query: the most recently updated records ("list our companies", "how many contacts do we have"). With a query: records whose name, company name or quotation number match. ' +
+    'Give "type" to list one kind and "offset" to page through it (10 per call). Use it to find a record\'s id before calling get_record.',
   parameters: {
     type: 'object',
-    properties: { query: { type: 'string', description: 'Words to search for, e.g. a person, company, deal name or quotation number.' } },
-    required: ['query'],
+    properties: {
+      query: { type: 'string', description: 'Optional words to match, e.g. a person, company, deal name or quotation number. Leave out to list or count.' },
+      type: { type: 'string', enum: [...SEARCH_TYPES], description: 'Optional: only this kind of record.' },
+      offset: { type: 'integer', description: 'Optional, with "type": skip this many records (0, 10, 20...) to see the next page.' },
+    },
   },
   args: searchArgs,
-  allowed: (ctx) => (['lead', 'deal', 'contact', 'company', 'quotation'] as const).some((type) => can(ctx, READ_PERMISSION[type])),
+  allowed: (ctx, args) => (args.type ? can(ctx, READ_PERMISSION[args.type]) : SEARCH_TYPES.some((type) => can(ctx, READ_PERMISSION[type]))),
   run: async ({ ctx }, args) => {
-    // search() already leaves out every group the role cannot read.
-    const result = await search(ctx, args.query);
-    const all = result.groups.flatMap((group) =>
-      group.results.map((row) => ({ type: group.type as AssistantLinkType, id: row.id, label: plain(row.title, 80) ?? 'Unnamed' })),
-    );
-    const more = result.groups.some((group) => group.hasMore);
-    const rows = all.slice(0, TOOL_ROW_LIMIT);
-    const total = all.length + (more ? 1 : 0);
+    const permitted = SEARCH_TYPES.filter((type) => can(ctx, READ_PERMISSION[type]));
+    const types: SearchType[] = args.type ? [args.type] : permitted;
+    // One type: a full page of it. All types: an equal share of the 10 rows each.
+    const take = args.type ? TOOL_ROW_LIMIT : Math.max(1, Math.floor(TOOL_ROW_LIMIT / types.length));
+    const offset = args.type ? args.offset : 0;
+    const results = await Promise.all(types.map((type) => searchRecordType(ctx, type, args.query, { skip: offset, take })));
+    const what = args.query ? `match "${plain(args.query, 40)}"` : 'in total';
+
+    const totals: Record<string, { total: number; shown: number; text: string }> = {};
+    const rows: { type: SearchType; type_label: string; id: string; label: string }[] = [];
+    types.forEach((type, index) => {
+      const { total, results: found } = results[index]!;
+      totals[SEARCH_NOUNS[type][1]] = { total, shown: found.length, text: countText(total, found.length, SEARCH_NOUNS[type], what, offset) };
+      for (const row of found) rows.push({ type, type_label: TYPE_LABEL[type], id: row.id, label: plain(row.title, 80) ?? 'Unnamed' });
+    });
+    const truncated = types.some((type, index) => results[index]!.total > offset + results[index]!.results.length);
+    const hidden = args.type ? [] : SEARCH_TYPES.filter((type) => !permitted.includes(type)).map((type) => SEARCH_NOUNS[type][1]);
+    const countLine = types.map((type) => totals[SEARCH_NOUNS[type][1]]!.text).join(' ');
     const links = rows.map(({ type, id, label }) => ({ type, id, label }));
     return {
-      data: listData(
-        rows.map((row) => ({ type: row.type, type_label: TYPE_LABEL[row.type], id: row.id, label: row.label })),
-        total,
-        more ? { note: 'There are more matches than shown; ask the user to be more specific.' } : {},
-      ),
+      data: {
+        query: args.query ?? null,
+        count_text: countLine,
+        totals,
+        truncated,
+        ...(truncated
+          ? {
+              note: args.type
+                ? `More ${SEARCH_NOUNS[args.type][1]} exist. Say how many are shown; to see the next ones call search_records again with offset ${offset + results[0]!.results.length}.`
+                : 'Only a few of each type are shown. Say so; to list more of one type call search_records with "type".',
+            }
+          : {}),
+        ...(hidden.length > 0 ? { not_shown_no_access: hidden } : {}),
+        rows,
+      },
       links,
-      summary: `Search for "${plain(args.query, 40)}": ${labelList(links, all.length)}.`,
+      summary: countLine,
     };
   },
 });
@@ -303,7 +374,7 @@ const listLeadsTool = defineTool({
     }));
     const links = rows.map((row) => ({ type: 'lead' as const, id: row.id, label: row.label }));
     return {
-      data: listData(rows, result.meta.total, range ? { created_between: [range.fromKey, range.toKey] } : {}),
+      data: listData(rows, result.meta.total, ['lead', 'leads'], range ? { created_between: [range.fromKey, range.toKey] } : {}),
       links,
       summary: `Leads (${result.meta.total}): ${labelList(links, result.meta.total)}.`,
     };
@@ -350,7 +421,8 @@ const leadStats = defineTool({
         conversion_rate: `${row.conversionRate}%`,
       }));
       return {
-        data: listData(rows, stats.rows.length, {
+        data: listData(rows, stats.rows.length, ['source', 'sources'], {
+          count_text: `${countNoun(stats.totals.created, ['lead', 'leads'])} created from ${range.fromKey} to ${range.toKey}, ${stats.totals.converted} converted (${stats.totals.conversionRate}%).`,
           range: [range.fromKey, range.toKey],
           total_created: stats.totals.created,
           total_converted: stats.totals.converted,
@@ -366,7 +438,8 @@ const leadStats = defineTool({
       cohortConversionRate(ctx, range.from, range.to, ownerId),
     ]);
     return {
-      data: listData(statuses, statuses.length, {
+      data: listData(statuses, statuses.length, ['status', 'statuses'], {
+        count_text: `${countNoun(created, ['lead', 'leads'])} created from ${range.fromKey} to ${range.toKey}; conversion rate ${rate}%.`,
         range: [range.fromKey, range.toKey],
         total_created: created,
         conversion_rate: `${rate}%`,
@@ -447,7 +520,8 @@ const listDealsTool = defineTool({
     }));
     const links = rows.map((row) => ({ type: 'deal' as const, id: row.id, label: row.label }));
     return {
-      data: listData(rows, result.total, {
+      data: listData(rows, result.total, ['deal', 'deals'], {
+        count_text: `${countText(result.total, rows.length, ['deal', 'deals'], 'match')} Total value of all ${countNoun(result.total, ['matching deal', 'matching deals'])}: ${money(result.totalValue, currency)}.`,
         total_value: money(result.totalValue, currency),
         ...(window ? { expected_close_between: [window.fromKey, window.toKey] } : {}),
       }),
@@ -484,7 +558,11 @@ const pipelineSummary = defineTool({
       weighted_value: money(summary.open.weightedValue, currency),
     };
     return {
-      data: { stages, open_total: open },
+      data: {
+        count_text: `${countNoun(open.deals, ['open deal', 'open deals'])} worth ${open.value} (weighted ${open.weighted_value}).`,
+        stages,
+        open_total: open,
+      },
       links: [],
       summary: `Open pipeline: ${open.deals} deals worth ${open.value} (weighted ${open.weighted_value}).`,
     };
@@ -529,6 +607,7 @@ const revenueSummary = defineTool({
     ]);
     return {
       data: {
+        count_text: `${money(total, currency)} won from ${countNoun(counts.won, ['deal', 'deals'])} between ${range.fromKey} and ${range.toKey}; ${counts.lost} lost.`,
         range: [range.fromKey, range.toKey],
         won_revenue: money(total, currency),
         deals_won: counts.won,
@@ -621,7 +700,7 @@ const listTasksTool = defineTool({
       };
     });
     return {
-      data: listData(rows, result.meta.total, {
+      data: listData(rows, result.meta.total, ['open task', 'open tasks'], {
         when: args.when,
         ...(window ? { due_between: [window.fromKey, window.toKey] } : {}),
         assignee: args.assignee,

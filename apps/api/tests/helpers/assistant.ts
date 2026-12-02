@@ -62,7 +62,7 @@ export async function createCompany(tenant: TestTenant, name: string) {
       organizationId: tenant.organization.id,
       name,
       nameNormalized: name.toLowerCase(),
-      email: 'office@company-private.example',
+      email: 'office@firm-private.example',
       phone: '+919811112222',
       industry: 'Manufacturing',
     },
@@ -132,4 +132,4 @@ export async function seedUsage(tenant: TestTenant, count: number, options: { us
 }
 
 /** The strings that must never appear in anything sent to the model. */
-export const PRIVATE_MARKERS = ['@private.example', '@company-private.example', '9800012345', '9811112222', 'SECRET-'];
+export const PRIVATE_MARKERS = ['@private.example', '@firm-private.example', '9800012345', '9811112222', 'SECRET-'];

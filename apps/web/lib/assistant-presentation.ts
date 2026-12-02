@@ -89,6 +89,7 @@ export function parseReply(text: string): ReplyBlock[] {
   return blocks;
 }
 
+/** Questions about the user's data (answered with lookups). */
 export const STARTER_QUESTIONS = [
   "What's overdue for me?",
   "Which leads need attention today?",
@@ -97,3 +98,6 @@ export const STARTER_QUESTIONS = [
   "How much revenue did we win last quarter?",
   "How many leads came from the website this week?",
 ] as const;
+
+/** Questions about using the app (answered from the built-in guide, no lookups; D142). */
+export const HOW_TO_STARTERS = ["How do I convert a lead?", "What is the Reports module for?"] as const;

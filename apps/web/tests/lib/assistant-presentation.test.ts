@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ASSISTANT_MAX_MESSAGES, ASSISTANT_PRIOR_ANSWER_MAX } from "@growspark/shared";
-import { buildRequestMessages, parseReply, recordHref, sourcesLabel, STARTER_QUESTIONS } from "@/lib/assistant-presentation";
+import { buildRequestMessages, HOW_TO_STARTERS, parseReply, recordHref, sourcesLabel, STARTER_QUESTIONS } from "@/lib/assistant-presentation";
 
 describe("assistant presentation helpers", () => {
   it("builds record links for every type", () => {
@@ -38,8 +38,9 @@ describe("assistant presentation helpers", () => {
     expect(parseReply("<b>bold</b>")).toEqual([{ kind: "paragraph", text: "<b>bold</b>" }]);
   });
 
-  it("offers between 4 and 6 starter questions", () => {
+  it("offers 4-6 data starters and 2 how-to starters", () => {
     expect(STARTER_QUESTIONS.length).toBeGreaterThanOrEqual(4);
     expect(STARTER_QUESTIONS.length).toBeLessThanOrEqual(6);
+    expect(HOW_TO_STARTERS).toEqual(["How do I convert a lead?", "What is the Reports module for?"]);
   });
 });

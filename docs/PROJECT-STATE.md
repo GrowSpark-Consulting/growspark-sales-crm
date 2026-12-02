@@ -2056,6 +2056,11 @@ skipping D3/D5, presumably reserved in the user's own roadmap).
 - D139 — "Ask AI" panel: top-bar button, starters, bubbles, skeleton, record chips, "Based on", Copy, New chat, Retry, keyboard, read-only line
 - D140 — Request: up to 10 turns (question ≤ 1,000, earlier answers ≤ 4,000), 422 otherwise; nothing stored
 - D141 — Differences from the plan (10 rows not 20, repo permission keys, close periods, quick filters, minute limit for all AI)
+- D142 — Built-in product guide (`product-guide.ts`) in the system prompt; how-to questions = one AI call, no tools; tests tie it to the sidebar and routes; ~2,200 tokens
+- D143 — `search_records` lists and counts (`query` optional, `type`, `offset`); exact per-type totals equal the list pages; root cause of the "16 companies" answer; search service refactored to count/find per type
+- D144 — `count_text` on every tool result; the model states only counts from tool results
+- D145 — Rewritten system prompt: per-message routing (data / how-to / greeting / unrelated), informal wording and Hinglish, follow-ups, one clarifying question, no verbatim reveal; two how-to starters
+- D146 — Differences from the follow-up request (2 rows per type with no type, role in the prompt, size measured in characters)
 
 ## 10. Gotchas and lessons learned
 
@@ -2563,7 +2568,8 @@ skipping D3/D5, presumably reserved in the user's own roadmap).
 
 ## 14. Open questions and unverified items
 
-- **AI Day 3 (Ask AI, D134–D141) has not been clicked through in a browser, and no real Gemini call has run the tool loop.** The thought-signature fix (D134) is proven only against the SDK's documented response shape with a fake client; a real Gemini 3 model must answer a question that needs two tool rounds (see the 2026-12-02 session log for the exact checks). Also unverified: the panel in both themes and at phone width, focus/Esc behaviour with a real screen reader, and how often the free tier's per-minute quota cuts a question short. No migration; no new dependency.
+- **Ask AI follow-up (D142–D146) is tested with the fake provider only.** How well the real model routes how-to versus data questions, copes with Hinglish and typos, asks clarifying questions and follows up is for the user's real-key check (session log 2026-12-02, follow-up).
+- **AI Day 3 (Ask AI, D134–D141) has not been clicked through in a browser, and no real Gemini call has run the tool loop.** (Update 2026-12-02: the user confirmed a two-round deal question worked with the real key, so the thought-signature fix holds.) The thought-signature fix (D134) is proven only against the SDK's documented response shape with a fake client; a real Gemini 3 model must answer a question that needs two tool rounds (see the 2026-12-02 session log for the exact checks). Also unverified: the panel in both themes and at phone width, focus/Esc behaviour with a real screen reader, and how often the free tier's per-minute quota cuts a question short. No migration; no new dependency.
 - **The lead scoring UI upgrade (D121–D133) has not been clicked through in a browser either**: gauge animation and glow, hover cards (Radix HoverCard inside table rows), the donut, the batch dialog, the drawer, both themes and narrow widths are unit/component-tested only. No migration; no new dependency.
 - **AI Day 2 (lead scoring, D116–D120) has not been clicked through in a browser, and no real Gemini call has scored a lead.** Migration `20261130120000_add_lead_ai_score` is applied to `crm_test` only: `crm_dev` needs `pnpm db:migrate`, staging needs `pnpm staging:migrate` before the push (the new API selects the new columns). Unverified: the real model's adjustments and reasons on fictional leads, the score card and Set priority dialog in both themes, the list's checkbox column and toasts, and how a 20-lead batch behaves against the free tier's ~15 requests a minute.
 - **Day 7 (D101–D105) has not been clicked through in a browser** (`docs/MANUAL-TEST-DAY7.md`). Specifically unverified: how the quotation form's totals box, the Tax inclusive/exclusive control and the new PDF GST column look and print; that the status buttons' spinner/focus ring render as intended in both themes; and (D105) whether ordinary `Button`s really show no keyboard focus ring because of `outline-none`.
@@ -4238,3 +4244,34 @@ log just records that a session happened and what it covered.
   6. Ask 3–4 questions quickly to see the "AI is busy" message (minute limit
      12, counted with drafts and scoring), then Retry after a minute.
 - Nothing committed or pushed; nothing run against staging.
+
+### 2026-12-02 (AI integration, Day 3 follow-up) — Ask AI: exact counts, product guide, real-people prompt (D142–D146)
+
+- **From the user's real-key testing**: the thought-signature fix works (a
+  two-round deal question answered). Problems found: "tell me everything
+  about our companies" said "16 companies" (the page shows 5); every how-to
+  question got the same refusal; informal wording needs handling.
+- **Root cause of "16"** (reproduced in a test first): `search_records`
+  returned one total added up across all record types (each capped at 5, plus
+  1 if any had more) and its rows were all leads and contacts. Fixed in D143:
+  exact, labelled per-type totals that equal the list pages; `query` optional;
+  `type` and `offset` for listing and paging. Search service refactored
+  (count and paged find per type); global search unchanged in behaviour.
+- **D144**: `count_text` on every tool result; counts only from tool results.
+- **D142**: `product-guide.ts` (from the sidebar, routes, permissions, user
+  guide and seed; 8,936 characters, ~2,200 tokens) in the system prompt; a
+  how-to costs one call and no tools. **D145**: prompt rewritten for routing,
+  informal wording, follow-ups and clarifying questions; two how-to starters
+  in the panel.
+- No migration, no dependency, no permission change. Nothing committed or
+  pushed; nothing run against staging; no `.env` read or edited.
+- **Verified**: `pnpm typecheck` clean; `pnpm lint` 0 errors (the same 3 old
+  warnings); **apps/api 963/963, apps/web 407/407**. In the first full run, one
+  web test (`activity-composer.test.tsx`, untouched) and, in the API run after
+  it, 7 tests in `lead-score.test.ts` (untouched) failed once each; neither
+  reproduced (the web file 3 times alone and the whole web suite again; the
+  lead-score file 5 times and the whole API suite again, all passing). The
+  lead-score error text was not captured, so the cause is unknown — watch for
+  it.
+- **For the user to try with the real key**: see the final report of this
+  session (how-to questions, Hinglish, vague questions, follow-ups).

@@ -3,6 +3,7 @@ import {
   ASSISTANT_MAX_CALLS_PER_QUESTION,
   ASSISTANT_MAX_TOOL_ROUNDS,
   ASSISTANT_REPLY_MAX,
+  ROLES,
   type AssistantLink,
   type AssistantRequest,
   type AssistantResponse,
@@ -111,6 +112,7 @@ export async function askAssistant(ctx: RequestContext, request: AssistantReques
     weekday: new Intl.DateTimeFormat('en-GB', { timeZone: organization.timezone, weekday: 'long' }).format(now),
     timeZone: organization.timezone,
     currency: organization.currency,
+    role: ctx.role === ROLES.ADMIN ? 'Admin' : 'Staff',
   });
   const tools: AiToolDefinition[] = ASSISTANT_TOOLS.map(({ name, description, parameters }) => ({ name, description, parameters }));
 

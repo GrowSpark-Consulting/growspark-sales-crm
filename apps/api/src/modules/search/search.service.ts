@@ -64,7 +64,78 @@ interface GroupSpec {
   label: string;
   permission: Permission;
   listPath: string;
-  run: (ctx: RequestContext, terms: string[]) => Promise<SearchGroup['results']>;
+  /** How many active records match (an empty `terms` matches every active record). */
+  count: (ctx: RequestContext, terms: string[]) => Promise<number>;
+  /** One page of matches, most recently updated first. */
+  find: (ctx: RequestContext, terms: string[], skip: number, take: number) => Promise<SearchGroup['results']>;
+}
+
+const ORDER = [{ updatedAt: 'desc' as const }, { id: 'asc' as const }];
+
+/**
+ * The where clause per type: organisation-scoped, archived records excluded,
+ * every word matching. With no words it is exactly what that type's list page
+ * counts by default (this organisation, not archived, any status), which is
+ * what the assistant's search_records totals rely on (D143).
+ */
+function leadWhere(ctx: RequestContext, terms: string[]): Prisma.LeadWhereInput {
+  return {
+    ...scoped(ctx),
+    archivedAt: null,
+    ...everyWord<Prisma.LeadWhereInput>(terms, (word) => [
+      { firstName: contains(word) },
+      { lastName: contains(word) },
+      { email: contains(word) },
+      { phone: contains(word) },
+      { companyName: contains(word) },
+    ]),
+  };
+}
+
+function contactWhere(ctx: RequestContext, terms: string[]): Prisma.ContactWhereInput {
+  return {
+    ...scoped(ctx),
+    archivedAt: null,
+    ...everyWord<Prisma.ContactWhereInput>(terms, (word) => [
+      { firstName: contains(word) },
+      { lastName: contains(word) },
+      { email: contains(word) },
+      { phone: contains(word) },
+      // Typing a company's name also lists the people who work there.
+      { company: { name: contains(word) } },
+    ]),
+  };
+}
+
+function companyWhere(ctx: RequestContext, terms: string[]): Prisma.CompanyWhereInput {
+  return {
+    ...scoped(ctx),
+    archivedAt: null,
+    ...everyWord<Prisma.CompanyWhereInput>(terms, (word) => [{ name: contains(word) }, { email: contains(word) }]),
+  };
+}
+
+function dealWhere(ctx: RequestContext, terms: string[]): Prisma.DealWhereInput {
+  return {
+    ...scoped(ctx),
+    archivedAt: null,
+    ...everyWord<Prisma.DealWhereInput>(terms, (word) => [
+      { name: contains(word) },
+      // The company is always in the same organisation (enforced on every deal write).
+      { company: { name: contains(word) } },
+    ]),
+  };
+}
+
+function quotationWhere(ctx: RequestContext, terms: string[]): Prisma.QuotationWhereInput {
+  return {
+    ...scoped(ctx),
+    archivedAt: null,
+    ...everyWord<Prisma.QuotationWhereInput>(terms, (word) => [
+      { number: contains(word) },
+      { company: { name: contains(word) } },
+    ]),
+  };
 }
 
 const GROUPS: GroupSpec[] = [
@@ -73,22 +144,13 @@ const GROUPS: GroupSpec[] = [
     label: 'Leads',
     permission: PERMISSIONS.LEADS_READ,
     listPath: '/leads',
-    run: async (ctx, terms) => {
-      const where: Prisma.LeadWhereInput = {
-        ...scoped(ctx),
-        archivedAt: null,
-        ...everyWord<Prisma.LeadWhereInput>(terms, (word) => [
-          { firstName: contains(word) },
-          { lastName: contains(word) },
-          { email: contains(word) },
-          { phone: contains(word) },
-          { companyName: contains(word) },
-        ]),
-      };
+    count: (ctx, terms) => prisma.lead.count({ where: leadWhere(ctx, terms) }),
+    find: async (ctx, terms, skip, take) => {
       const rows = await prisma.lead.findMany({
-        where,
-        orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
-        take: TAKE,
+        where: leadWhere(ctx, terms),
+        orderBy: ORDER,
+        skip,
+        take,
         select: {
           id: true,
           firstName: true,
@@ -117,22 +179,13 @@ const GROUPS: GroupSpec[] = [
     label: 'Contacts',
     permission: PERMISSIONS.CONTACTS_READ,
     listPath: '/contacts',
-    run: async (ctx, terms) => {
+    count: (ctx, terms) => prisma.contact.count({ where: contactWhere(ctx, terms) }),
+    find: async (ctx, terms, skip, take) => {
       const rows = await prisma.contact.findMany({
-        where: {
-          ...scoped(ctx),
-          archivedAt: null,
-          ...everyWord<Prisma.ContactWhereInput>(terms, (word) => [
-            { firstName: contains(word) },
-            { lastName: contains(word) },
-            { email: contains(word) },
-            { phone: contains(word) },
-            // Typing a company's name also lists the people who work there.
-            { company: { name: contains(word) } },
-          ]),
-        },
-        orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
-        take: TAKE,
+        where: contactWhere(ctx, terms),
+        orderBy: ORDER,
+        skip,
+        take,
         select: { id: true, firstName: true, lastName: true, email: true, phone: true, company: { select: { name: true } } },
       });
       return rows.map((row) => ({
@@ -148,15 +201,13 @@ const GROUPS: GroupSpec[] = [
     label: 'Companies',
     permission: PERMISSIONS.COMPANIES_READ,
     listPath: '/companies',
-    run: async (ctx, terms) => {
+    count: (ctx, terms) => prisma.company.count({ where: companyWhere(ctx, terms) }),
+    find: async (ctx, terms, skip, take) => {
       const rows = await prisma.company.findMany({
-        where: {
-          ...scoped(ctx),
-          archivedAt: null,
-          ...everyWord<Prisma.CompanyWhereInput>(terms, (word) => [{ name: contains(word) }, { email: contains(word) }]),
-        },
-        orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
-        take: TAKE,
+        where: companyWhere(ctx, terms),
+        orderBy: ORDER,
+        skip,
+        take,
         select: { id: true, name: true, city: true, email: true },
       });
       return rows.map((row) => ({
@@ -172,19 +223,13 @@ const GROUPS: GroupSpec[] = [
     label: 'Deals',
     permission: PERMISSIONS.DEALS_READ,
     listPath: '/deals',
-    run: async (ctx, terms) => {
+    count: (ctx, terms) => prisma.deal.count({ where: dealWhere(ctx, terms) }),
+    find: async (ctx, terms, skip, take) => {
       const rows = await prisma.deal.findMany({
-        where: {
-          ...scoped(ctx),
-          archivedAt: null,
-          ...everyWord<Prisma.DealWhereInput>(terms, (word) => [
-            { name: contains(word) },
-            // The company is always in the same organisation (enforced on every deal write).
-            { company: { name: contains(word) } },
-          ]),
-        },
-        orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
-        take: TAKE,
+        where: dealWhere(ctx, terms),
+        orderBy: ORDER,
+        skip,
+        take,
         select: { id: true, name: true, company: { select: { name: true } }, stage: { select: { name: true } } },
       });
       return rows.map((row) => ({
@@ -200,18 +245,13 @@ const GROUPS: GroupSpec[] = [
     label: 'Quotations',
     permission: PERMISSIONS.QUOTATIONS_READ,
     listPath: '/quotations',
-    run: async (ctx, terms) => {
+    count: (ctx, terms) => prisma.quotation.count({ where: quotationWhere(ctx, terms) }),
+    find: async (ctx, terms, skip, take) => {
       const rows = await prisma.quotation.findMany({
-        where: {
-          ...scoped(ctx),
-          archivedAt: null,
-          ...everyWord<Prisma.QuotationWhereInput>(terms, (word) => [
-            { number: contains(word) },
-            { company: { name: contains(word) } },
-          ]),
-        },
-        orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
-        take: TAKE,
+        where: quotationWhere(ctx, terms),
+        orderBy: ORDER,
+        skip,
+        take,
         select: { id: true, number: true, version: true, company: { select: { name: true } } },
       });
       // Status is deliberately not shown: a stored SENT may already be
@@ -226,10 +266,28 @@ const GROUPS: GroupSpec[] = [
   },
 ];
 
+/**
+ * One record type, for the AI assistant's search_records (D143): the exact
+ * number of active records matching `q` (or all active records when `q` is
+ * empty) and one page of them, most recently updated first. The caller checks
+ * the type's read permission.
+ */
+export async function searchRecordType(
+  ctx: RequestContext,
+  type: SearchGroupType,
+  q: string | undefined,
+  page: { skip: number; take: number },
+): Promise<{ total: number; results: SearchGroup['results'] }> {
+  const group = GROUPS.find((candidate) => candidate.type === type)!;
+  const terms = q ? words(q) : [];
+  const [total, results] = await Promise.all([group.count(ctx, terms), group.find(ctx, terms, page.skip, page.take)]);
+  return { total, results };
+}
+
 export async function search(ctx: RequestContext, q: string): Promise<SearchResponse['data']> {
   const terms = words(q);
   const allowed = GROUPS.filter((group) => hasPermission(ctx.role, group.permission));
-  const results = await Promise.all(allowed.map((group) => group.run(ctx, terms)));
+  const results = await Promise.all(allowed.map((group) => group.find(ctx, terms, 0, TAKE)));
   const groups: SearchGroup[] = [];
   allowed.forEach((group, index) => {
     const rows = results[index]!;
