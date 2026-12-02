@@ -13,6 +13,7 @@ export interface AiConfig {
   timeoutMs: number;
   userHourlyLimit: number;
   orgDailyLimit: number;
+  orgMinuteLimit: number;
 }
 
 let override: Partial<AiConfig> | null = null;
@@ -26,6 +27,7 @@ export function getAiConfig(): AiConfig {
     timeoutMs: env.AI_TIMEOUT_MS,
     userHourlyLimit: env.AI_USER_HOURLY_LIMIT,
     orgDailyLimit: env.AI_ORG_DAILY_LIMIT,
+    orgMinuteLimit: env.AI_ORG_MINUTE_LIMIT,
     ...override,
   };
 }

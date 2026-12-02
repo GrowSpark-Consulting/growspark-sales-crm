@@ -4,6 +4,7 @@ import type {
   AiChatMessage,
   AiProvider,
   AiToolCall,
+  AiToolChoice,
   AiToolDefinition,
   ChatWithToolsRequest,
   ChatWithToolsResult,
@@ -24,7 +25,8 @@ export type FakeBehaviour =
   | { kind: 'timeout' }
   | { kind: 'busy' } // the vendor's own 429
   | { kind: 'error' }
-  | { kind: 'tool_calls'; calls: AiToolCall[] }
+  /** `providerContent` mimics a vendor's raw model turn, to prove the loop sends it back unchanged. */
+  | { kind: 'tool_calls'; calls: AiToolCall[]; providerContent?: unknown }
   | { kind: 'text'; text: string };
 
 export interface FakeCallRecord {
@@ -35,6 +37,8 @@ export interface FakeCallRecord {
   /** chatWithTools only. */
   messages?: AiChatMessage[];
   tools?: AiToolDefinition[];
+  /** chatWithTools only: AUTO or NONE (the assistant's forced final answer). */
+  toolChoice?: AiToolChoice;
   /** What the caller asked for (D130: lead scoring asks for 0). */
   temperature?: number;
 }
@@ -114,10 +118,26 @@ export class FakeAiProvider implements AiProvider {
   }
 
   async chatWithTools(request: ChatWithToolsRequest): Promise<ChatWithToolsResult> {
-    this.calls.push({ method: 'chatWithTools', system: request.system, messages: request.messages, tools: request.tools });
+    // A copy of the history: the caller keeps appending to its own array.
+    this.calls.push({
+      method: 'chatWithTools',
+      system: request.system,
+      messages: [...request.messages],
+      tools: request.tools,
+      ...(request.toolChoice ? { toolChoice: request.toolChoice } : {}),
+    });
     const behaviour = this.queue.shift();
     this.failIfScripted(behaviour);
-    if (behaviour?.kind === 'tool_calls') return { kind: 'tool_calls', calls: behaviour.calls, usage: this.usage() };
+    if (behaviour?.kind === 'tool_calls') {
+      // Like the real adapter: in NONE mode a tool call is not an answer.
+      if (request.toolChoice?.mode === 'NONE') throw new AiError('AI_BAD_OUTPUT');
+      return {
+        kind: 'tool_calls',
+        calls: behaviour.calls,
+        ...(behaviour.providerContent !== undefined ? { providerContent: behaviour.providerContent } : {}),
+        usage: this.usage(),
+      };
+    }
     if (behaviour?.kind === 'text') return { kind: 'text', text: behaviour.text, usage: this.usage() };
     if (behaviour?.kind === 'bad_json') throw new AiError('AI_BAD_OUTPUT');
     return { kind: 'text', text: 'This is a fake answer.', usage: this.usage() };

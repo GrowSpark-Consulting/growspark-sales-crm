@@ -34,6 +34,8 @@ export interface AiToolDefinition {
 }
 
 export interface AiToolCall {
+  /** The vendor's id for this call, when it sends one; echoed back with the result. */
+  id?: string;
   name: string;
   args: Record<string, unknown>;
 }
@@ -41,22 +43,39 @@ export interface AiToolCall {
 export type AiChatMessage =
   | { role: 'user'; content: string }
   | { role: 'assistant'; content: string }
-  /** The model asked for these tools (kept in the history so the next call makes sense). */
-  | { role: 'assistant_tool_calls'; calls: AiToolCall[] }
-  /** Our code's answer to one tool call. */
-  | { role: 'tool'; name: string; result: unknown };
+  /**
+   * The model asked for these tools (kept in the history so the next call makes
+   * sense). `providerContent` is the model's turn exactly as the vendor sent it
+   * (opaque to CRM code). The adapter that produced it sends it back unchanged,
+   * which some models require (Gemini 3: thought signatures, D134).
+   */
+  | { role: 'assistant_tool_calls'; calls: AiToolCall[]; providerContent?: unknown }
+  /** Our code's answer to one tool call. `callId` matches AiToolCall.id when there was one. */
+  | { role: 'tool'; name: string; callId?: string; result: unknown };
+
+/**
+ * AUTO: the model may call a tool or answer. NONE: the model must answer in
+ * text (the assistant's forced final answer). `allowedNames` limits AUTO to
+ * some of the declared tools.
+ */
+export interface AiToolChoice {
+  mode: 'AUTO' | 'NONE';
+  allowedNames?: string[];
+}
 
 export interface ChatWithToolsRequest {
   system: string;
   messages: AiChatMessage[];
   tools: AiToolDefinition[];
+  /** Defaults to AUTO with every declared tool. */
+  toolChoice?: AiToolChoice;
   temperature?: number;
   maxOutputTokens?: number;
 }
 
 export type ChatWithToolsResult = (
   | { kind: 'text'; text: string }
-  | { kind: 'tool_calls'; calls: AiToolCall[] }
+  | { kind: 'tool_calls'; calls: AiToolCall[]; providerContent?: unknown }
 ) & { usage: AiUsage };
 
 export interface AiProvider {

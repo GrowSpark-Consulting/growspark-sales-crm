@@ -10,6 +10,7 @@ import { cn } from "cn";
 import { useMe, ME_QUERY_KEY } from "@/hooks/use-me";
 import { NotificationBell } from "@/components/notifications/notification-bell";
 import { GlobalSearch } from "@/components/search/global-search";
+import { AskAiPanel } from "@/components/ai/ask-ai-panel";
 import { apiPost, ApiError } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import {
@@ -190,6 +191,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <h1 className="h1 shrink-0">{pageTitle(pathname)}</h1>
           <div className="flex flex-1 items-center justify-end gap-2">
             <GlobalSearch />
+            {/* AI Day 3: hidden unless AI is on and the user holds ai:use. */}
+            <AskAiPanel />
             <NotificationBell />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

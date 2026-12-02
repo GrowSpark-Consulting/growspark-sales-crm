@@ -480,7 +480,7 @@ placeholder dev-only values, not secrets):
   `AI_ENABLED` (master switch, default false), `AI_PROVIDER` (`gemini` |
   `fake`; the test setup forces `fake`), `GEMINI_API_KEY`, `GEMINI_MODEL`,
   `AI_TIMEOUT_MS` (20000), `AI_USER_HOURLY_LIMIT` (30), `AI_ORG_DAILY_LIMIT`
-  (400). A missing key or model never stops the API starting; AI endpoints
+  (400), `AI_ORG_MINUTE_LIMIT` (12; all AI features together, D137). A missing key or model never stops the API starting; AI endpoints
   answer `AI_DISABLED`. The real key goes only in the user's own `.env` and in
   Render's environment settings.
 
@@ -2048,6 +2048,14 @@ skipping D3/D5, presumably reserved in the user's own roadmap).
 - D131 — Today "Hot leads needing attention"; Ctrl+K page actions not done (no mechanism)
 - D132 — One "Not scored" rule (open incl. Unqualified, not archived, no score, no priority) for chip, donut, filter, button and batch; neutral "Converted" donut part; bulk "Score with AI" confirmation with "Skip leads already scored and unchanged"; `scoreStale` on list rows
 - D133 — Leads summary strip as one compact card: legend pills are the band filters, only three quick-filter chips, Score button in the header (disabled at 0), same-size skeleton; bulk button says "Rescore (n)" when all selected are up to date
+- D134 — AI Day 3: Gemini adapter sends a tool turn back exactly as received (thought signatures, call ids); `toolChoice` AUTO/NONE (allowed names → VALIDATED); `assistant` flag on; `POST /ai/assistant`
+- D135 — What the assistant's model sees: names, statuses, stages, dates, amounts, scores; never email/phone/requirement/notes/descriptions; activity titles clipped and wrapped in `<untrusted_data>`; 10 rows per call with a truncation note; links only from tool results
+- D136 — The eight tools, the services they reuse, their permission keys (checked by the tool runner); new `getLeadSourceStats`, `leadStatusCounts`, `listDealSummaries`, `wonRevenueByMonth`; owner "me", source/stage names, IST periods
+- D137 — Assistant needs room for 5 calls (hourly/daily) before a question; new `AI_ORG_MINUTE_LIMIT` (12) for all AI features, error `AI_ORG_BUSY`; batch scoring stops on it
+- D138 — Loop: 4 tool rounds, then a forced answer (tool calling off); after any failure with results, our own "here is what I found" reply (`fallback: true`); 5 calls per round
+- D139 — "Ask AI" panel: top-bar button, starters, bubbles, skeleton, record chips, "Based on", Copy, New chat, Retry, keyboard, read-only line
+- D140 — Request: up to 10 turns (question ≤ 1,000, earlier answers ≤ 4,000), 422 otherwise; nothing stored
+- D141 — Differences from the plan (10 rows not 20, repo permission keys, close periods, quick filters, minute limit for all AI)
 
 ## 10. Gotchas and lessons learned
 
@@ -2541,6 +2549,11 @@ skipping D3/D5, presumably reserved in the user's own roadmap).
   column and the pipeline board's card subtitle look names up from the first
   100 companies only (needs the company name on deal list responses — the
   user's call). Resume prompt: `docs/DAY-6B-HANDOVER-PROMPT.md`.
+- **AI Day 3 (Ask AI) is built (2026-12-02, D134–D141), not committed.**
+  Next: the user's real-key browser check (session log 2026-12-02), review,
+  commit, add `AI_ORG_MINUTE_LIMIT` in Render (optional; default 12), push,
+  verify on staging (`/api/v1/ai/status` must say `assistant: true`). No
+  migration.
 - **Future items (not scheduled; D87)**: **GST split** (CGST/SGST/IGST,
   place of supply, HSN/SAC) and **product catalogue** (products/services
   with SKU, category and price, picked into quotation lines) — both PRD
@@ -2550,6 +2563,7 @@ skipping D3/D5, presumably reserved in the user's own roadmap).
 
 ## 14. Open questions and unverified items
 
+- **AI Day 3 (Ask AI, D134–D141) has not been clicked through in a browser, and no real Gemini call has run the tool loop.** The thought-signature fix (D134) is proven only against the SDK's documented response shape with a fake client; a real Gemini 3 model must answer a question that needs two tool rounds (see the 2026-12-02 session log for the exact checks). Also unverified: the panel in both themes and at phone width, focus/Esc behaviour with a real screen reader, and how often the free tier's per-minute quota cuts a question short. No migration; no new dependency.
 - **The lead scoring UI upgrade (D121–D133) has not been clicked through in a browser either**: gauge animation and glow, hover cards (Radix HoverCard inside table rows), the donut, the batch dialog, the drawer, both themes and narrow widths are unit/component-tested only. No migration; no new dependency.
 - **AI Day 2 (lead scoring, D116–D120) has not been clicked through in a browser, and no real Gemini call has scored a lead.** Migration `20261130120000_add_lead_ai_score` is applied to `crm_test` only: `crm_dev` needs `pnpm db:migrate`, staging needs `pnpm staging:migrate` before the push (the new API selects the new columns). Unverified: the real model's adjustments and reasons on fictional leads, the score card and Set priority dialog in both themes, the list's checkbox column and toasts, and how a 20-lead batch behaves against the free tier's ~15 requests a minute.
 - **Day 7 (D101–D105) has not been clicked through in a browser** (`docs/MANUAL-TEST-DAY7.md`). Specifically unverified: how the quotation form's totals box, the Tax inclusive/exclusive control and the new PDF GST column look and print; that the status buttons' spinner/focus ring render as intended in both themes; and (D105) whether ordinary `Button`s really show no keyboard focus ring because of `outline-none`.
@@ -4180,3 +4194,47 @@ log just records that a session happened and what it covered.
   Test suites not re-run (no TypeScript source changed).
 - **Job 2**: Day 3 readiness report delivered in chat only; no code changed.
   Nothing committed or pushed.
+
+### 2026-12-02 (AI integration, Day 3) — AI CRM Assistant, "Ask AI" (D134–D141)
+
+- **Rules for the session** (from the user): build only Day 3; follow the
+  readiness-audit decisions; no commit or push; nothing on staging; no `.env`
+  read or edited; no package installed; stop if a migration seemed needed (none
+  was). Followed. Docker Desktop was not running at the start; this session
+  started it (the Postgres container came up on its own) and left it running.
+- **Step 0 (D134)**: the Gemini adapter keeps the model's original tool-call
+  turn (thought signatures, call ids) and sends it back unchanged; function
+  responses carry the call id; `toolChoice` AUTO / NONE (allowed names →
+  VALIDATED). Fake provider extended. New unit tests use the SDK's response
+  shapes. Day 1–2 tests unchanged apart from two intended assertions (the
+  status flag `assistant: true`, the usage card's new `orgPerMinute` limit).
+- **Backend**: `apps/api/src/modules/ai/assistant/` (`format.ts` periods and
+  safe text, `tools.ts` the eight tools, `prompt.ts`, `assistant.service.ts`
+  the loop and fallbacks); `POST /api/v1/ai/assistant`; headroom check and the
+  new per-organisation minute limit in `usage.ts` (new error `AI_ORG_BUSY`,
+  also stops batch scoring); additive service functions in reports, workspace
+  and deals services; shared schemas in `packages/shared/src/ai.ts`.
+- **Web**: `components/ai/ask-ai-panel.tsx` (in the top bar),
+  `lib/assistant-presentation.ts`; the usage card shows the minute limit.
+- **New env var**: `AI_ORG_MINUTE_LIMIT` (optional, default 12), added to
+  `.env.example` and the test setup.
+- **Verified**: `pnpm typecheck` clean; `pnpm lint` 0 errors (3 old warnings
+  in form files not touched here); `pnpm test` exit 0 — **apps/api 943/943
+  (113 files), apps/web 406/406 (44 files)**, up from 879 + 392.
+- **Not verified (needs the user, real key, fictional data)**:
+  1. `pnpm dev`, open Ask AI, ask "What is my pipeline worth by stage?" (one
+     round) and then "Show the deals for the company of my newest lead" or
+     "Tell me about <a deal name>" (search_records then get_record: **two
+     rounds** — this is the thought-signature check; a 400 "thought
+     signature" error from Gemini on the second round would mean the fix did
+     not hold).
+  2. A question that needs nothing ("Hello") and one off-topic ("Weather in
+     Pune?") — a one-line refusal.
+  3. "Delete this lead" / "Create a task" — "I can't do that yet" with
+     directions.
+  4. Compare answers with the Deals, Reports, My Tasks pages.
+  5. Click a record chip (panel closes, record opens); Copy; New chat; Esc;
+     Enter / Shift+Enter; both themes; a phone-width window.
+  6. Ask 3–4 questions quickly to see the "AI is busy" message (minute limit
+     12, counted with drafts and scoring), then Retry after a minute.
+- Nothing committed or pushed; nothing run against staging.

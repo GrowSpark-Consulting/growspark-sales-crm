@@ -392,7 +392,7 @@ describe("AiUsageCard", () => {
                 { feature: "FOLLOW_UP", status: "ERROR", count: 2 },
                 { feature: "FOLLOW_UP", status: "RATE_LIMITED", count: 1 },
               ],
-              limits: { userHourly: 30, orgDaily: 400 },
+              limits: { userHourly: 30, orgDaily: 400, orgPerMinute: 12 },
             },
           }),
         ),

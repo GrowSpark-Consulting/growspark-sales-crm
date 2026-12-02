@@ -57,34 +57,69 @@ async function recordAiUsage(ctx: RequestContext, input: RecordUsageInput): Prom
  * (RATE_LIMITED) are logged but do not count towards the limits: otherwise a
  * blocked user's retries would keep extending their own block.
  */
-export async function assertAiAllowed(ctx: RequestContext, meta: AiCallMeta): Promise<void> {
-  const config = getAiConfig();
-  if (!isAiAvailable(config)) throw new AiError('AI_DISABLED');
-
+async function countRecentUsage(ctx: RequestContext): Promise<{ userLastHour: number; orgToday: number; orgLastMinute: number }> {
   const organization = await prisma.organization.findUniqueOrThrow({
     where: { id: ctx.orgId },
     select: { timezone: true },
   });
   const now = new Date();
   const hourAgo = new Date(now.getTime() - 60 * 60 * 1000);
+  const minuteAgo = new Date(now.getTime() - 60 * 1000);
   const today = orgDayBounds(now, organization.timezone);
   const counted = { ...scoped(ctx), status: { not: 'RATE_LIMITED' as const } };
 
-  const [userLastHour, orgToday] = await Promise.all([
+  const [userLastHour, orgToday, orgLastMinute] = await Promise.all([
     prisma.aiUsageLog.count({ where: { ...counted, userId: ctx.userId, createdAt: { gte: hourAgo } } }),
     prisma.aiUsageLog.count({ where: { ...counted, createdAt: { gte: today.start, lt: today.end } } }),
+    prisma.aiUsageLog.count({ where: { ...counted, createdAt: { gte: minuteAgo } } }),
   ]);
+  return { userLastHour, orgToday, orgLastMinute };
+}
 
-  if (userLastHour >= config.userHourlyLimit || orgToday >= config.orgDailyLimit) {
-    await recordAiUsage(ctx, {
-      ...meta,
-      model: configuredModelName(config),
-      latencyMs: 0,
-      status: 'RATE_LIMITED',
-      errorCode: 'AI_RATE_LIMITED',
-    });
-    throw new AiError('AI_RATE_LIMITED');
+async function block(ctx: RequestContext, meta: AiCallMeta, code: 'AI_RATE_LIMITED' | 'AI_ORG_BUSY'): Promise<never> {
+  await recordAiUsage(ctx, {
+    ...meta,
+    model: configuredModelName(),
+    latencyMs: 0,
+    status: 'RATE_LIMITED',
+    errorCode: code,
+  });
+  throw new AiError(code);
+}
+
+/**
+ * Before every AI call: the per-user hourly and per-organisation daily limits
+ * (AI_RATE_LIMITED), then the per-organisation per-minute limit (AI_ORG_BUSY,
+ * "AI is busy. Try again in a minute.", D137), which keeps all features
+ * together under the provider's own per-minute quota.
+ */
+export async function assertAiAllowed(ctx: RequestContext, meta: AiCallMeta): Promise<void> {
+  const config = getAiConfig();
+  if (!isAiAvailable(config)) throw new AiError('AI_DISABLED');
+
+  const counts = await countRecentUsage(ctx);
+  if (counts.userLastHour >= config.userHourlyLimit || counts.orgToday >= config.orgDailyLimit) {
+    await block(ctx, meta, 'AI_RATE_LIMITED');
   }
+  if (counts.orgLastMinute >= config.orgMinuteLimit) await block(ctx, meta, 'AI_ORG_BUSY');
+}
+
+/**
+ * The assistant's check before a question starts (D137): one question can use
+ * up to `calls` AI calls, so it only starts when the hourly and daily limits
+ * leave room for all of them. Otherwise it is blocked up front with the normal
+ * limit message, instead of stopping halfway. The per-minute limit is still
+ * checked before each call (assertAiAllowed).
+ */
+export async function assertAiHeadroom(ctx: RequestContext, meta: AiCallMeta, calls: number): Promise<void> {
+  const config = getAiConfig();
+  if (!isAiAvailable(config)) throw new AiError('AI_DISABLED');
+
+  const counts = await countRecentUsage(ctx);
+  if (counts.userLastHour + calls > config.userHourlyLimit || counts.orgToday + calls > config.orgDailyLimit) {
+    await block(ctx, meta, 'AI_RATE_LIMITED');
+  }
+  if (counts.orgLastMinute >= config.orgMinuteLimit) await block(ctx, meta, 'AI_ORG_BUSY');
 }
 
 /**
@@ -152,6 +187,6 @@ export async function getAiUsageSummary(ctx: RequestContext): Promise<AiUsageRes
     enabled: isAiAvailable(config),
     today: todayRows,
     last7Days: weekRows,
-    limits: { userHourly: config.userHourlyLimit, orgDaily: config.orgDailyLimit },
+    limits: { userHourly: config.userHourlyLimit, orgDaily: config.orgDailyLimit, orgPerMinute: config.orgMinuteLimit },
   };
 }

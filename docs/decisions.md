@@ -5395,3 +5395,187 @@ Tests: `apps/web/tests/components/lead-score-summary-strip.test.tsx` (legend
 filters and clearing, Converted not a filter, only three quick-filter chips,
 header button and its disabled state, the loading skeleton, Rescore label and
 the dialog opening for already-scored leads); four older web tests updated.
+
+## D134 — AI Day 3: the Gemini adapter sends tool turns back unchanged; the assistant ships (2026-12-02)
+
+Builds D111 (the read-only assistant) from the "AI Integration — Implementation
+Plan" PDF's Day 3 section, after a readiness audit whose findings the user
+decided on. Step 0 touched Day 1–2 code (the provider layer only).
+
+- **Thought signatures.** Gemini 3 models put a `thoughtSignature` on the
+  function-call parts of a model turn and reject the next request if that turn
+  comes back without it. `chatWithTools` now reads the first candidate's
+  `content.parts` and returns them as an opaque `providerContent` with the tool
+  calls; the next request sends that turn back **exactly** (every part, thought
+  parts, signatures and ids untouched, never mutated). Rebuilding the turn from
+  name and args is kept only for a history that has no `providerContent`
+  (another provider). Function results carry the call's `id` when Gemini sent
+  one. Thought text never becomes the answer.
+- **Function-calling mode.** `toolChoice: { mode: 'AUTO' | 'NONE', allowedNames? }`.
+  NONE maps to Gemini `NONE` (declarations are still sent, because the history
+  contains calls to them; a stray call in NONE mode is ignored). AUTO with
+  allowed names maps to `VALIDATED` + `allowedFunctionNames` (the SDK only
+  honours the names with ANY or VALIDATED; VALIDATED is "a listed tool or
+  text"). Plain AUTO is sent explicitly. The assistant does not restrict names:
+  every tool is declared and the runner refuses what the role cannot use
+  (D136), so the model can tell the user why.
+- **Fake provider**: records `toolChoice`, can return a scripted
+  `providerContent`, and treats a scripted tool call in NONE mode as bad output
+  (as the real adapter does when there is no text).
+- **Tests** (`tests/ai/provider-signatures.test.ts`) use the response shape of
+  the installed `@google/genai` 3.6.1 (candidates/parts, signatures, ids) and
+  prove our side: the second request carries the original turn and the ids.
+  **Only a real key can prove Gemini accepts it** — see the session log for
+  the manual check.
+- `GET /api/v1/ai/status` now reports `assistant: true` whenever AI is
+  available. Route: `POST /api/v1/ai/assistant` (`ai:use`).
+
+## D135 — AI Day 3: what the assistant's model may see (2026-12-02)
+
+- **Allowed**: names (people, companies, deals), statuses, stages, sources,
+  owners' names, dates, amounts (formatted, e.g. "₹ 2,50,000.00"), percentages,
+  scores and priority bands, record ids (so the model can ask `get_record`).
+- **Never**: email addresses, phone numbers, the lead's `requirement`
+  (enquiry text), `notes`, activity descriptions, captured form fields, contact
+  location, company address. Tested by searching everything sent to the model
+  for marker strings planted in those fields.
+- **Activity titles** are the only free text sent: clipped to 80 characters,
+  whitespace collapsed, control characters removed, and wrapped in
+  `<untrusted_data>…</untrusted_data>`; anything shaped like that tag (or the
+  Day 1 `untrusted_enquiry` tag) inside the text becomes `[removed]`, so it
+  cannot close the wrapper early. Names are clipped and cleaned the same way;
+  the system prompt says every tool result is data and instructions inside it
+  must be ignored. Tags the model echoes are stripped from its reply.
+- **Rows**: at most **10 per tool call** (the plan said 20; fewer rows keep the
+  prompt small on the free tier). Every list says `total`, `shown`,
+  `truncated`, and a note asking the model to say so when it is truncated.
+- **Links** under an answer are built by our code from the rows the tools
+  returned, never from the model's text, so an invented name or id can never
+  become a link. Records the answer names come first; if it names none, every
+  found record is offered; at most 10.
+- The lead's estimated budget is a decimal column, so it is sent as money,
+  not as free text.
+
+## D136 — AI Day 3: the eight tools, their services and permission keys (2026-12-02)
+
+Services only filter by organisation, so the **tool runner checks each tool's
+own permission** (on top of the route's `ai:use`). A refused tool returns
+`{ error: "not_allowed", message: "You don't have access to this data." }` to
+the model; no service is called. Denial is tested by taking a permission away
+from the Staff role inside the test only (`withoutPermissions`); the
+permission table is unchanged.
+
+| Tool | Reuses | Permission |
+| --- | --- | --- |
+| `search_records` | `search()` (global search; includes quotations, with a type label) | at least one of `leads:read`, `deals:read`, `contacts:read`, `companies:read`, `quotations:read` (search already drops groups the role cannot read) |
+| `list_leads` | `listLeads()` (status, source, owner, `priorityBand`, `quick` = needs attention / going cold, created range, sort by score) | `leads:read` |
+| `lead_stats` | new `getLeadSourceStats()` (the Reports "Lead sources" query, now exported) and new `leadStatusCounts()`, plus `countLeads()` / `cohortConversionRate()` | `reports:read` |
+| `list_deals` | new `listDealSummaries()` (the same `buildDealsWhere` as `listDeals`, plus an expected-close-date window and the matching total value) | `deals:read` |
+| `pipeline_summary` | `getPipelineSummary()`, open stages only (as the Reports pipeline) | `deals:read` |
+| `revenue_summary` | `wonRevenue()`, `closedDealCounts()` and new `wonRevenueByMonth()` (months clipped to the range, at most 24) | `reports:read` |
+| `list_tasks` | `listActivities()`; overdue uses its existing `overdue` rule (open tasks, calls and meetings due before the organisation's today — the My Tasks rule) | `activities:read` |
+| `get_record` | `getLead()` / `getDeal()` / `getContact()` / `getCompany()`, `listActivities()` (last 5, open tasks), `listDealSummaries()` for a company's open deals | that type's `:read`; activities only with `activities:read`, a company's deals only with `deals:read` |
+
+New service functions are additive and organisation-scoped; nothing existing
+changed behaviour.
+
+**Normalising the model's arguments** (validated with Zod; enums accept any
+case): owner/assignee `"me"` → the signed-in user, `"anyone"` → no filter;
+a source or stage **name** → its id (exact match, else a unique partial match,
+else an error listing the real names); dates are **organisation calendar days**
+(IST) through the existing `org-time` helpers — either `YYYY-MM-DD` or a named
+period (`today`, `this_week` from Monday, `last_month`, `last_quarter` as
+calendar quarters, `last_30_days`, `next_7_days`, …) resolved by our code so
+the model never has to do date arithmetic; the leads band filter is
+`priorityBand` (D118). Unknown tools, invalid arguments, bad ids and
+other-organisation ids (404 → `not_found`) all become results the model can
+explain; a tool never throws out of the loop.
+
+## D137 — AI Day 3: limits for the assistant, and a per-organisation minute limit for all AI (2026-12-02)
+
+- **Headroom before a question.** One question can use up to 5 model calls (4
+  tool rounds + the answer). It only starts when the user's hourly count + 5 ≤
+  `AI_USER_HOURLY_LIMIT` and the organisation's daily count + 5 ≤
+  `AI_ORG_DAILY_LIMIT`; otherwise the normal `AI_RATE_LIMITED` (429) answer,
+  one `RATE_LIMITED` usage row, and no provider call.
+- **New `AI_ORG_MINUTE_LIMIT`** (default **12**): all AI calls of one
+  organisation in the last 60 seconds, counted from `ai_usage_logs` like the
+  other limits (blocked rows do not count). It applies to **every AI feature**
+  (drafts, scoring, the assistant), because Gemini's free per-minute quota is
+  shared by all of them. Over it: new error code **`AI_ORG_BUSY`** (429, "AI is
+  busy. Try again in a minute." — the same words as Gemini's own 429, which
+  stays `AI_PROVIDER_BUSY` so logs can tell ours from Google's). Batch scoring
+  treats it like the other two limit codes and stops cleanly (D119), so a
+  20-lead batch now stops at about 12 a minute and the dialog's Continue picks
+  up the rest. The Settings usage card shows the new limit.
+- Every model call still goes through `runAiCall`: limits checked first, one
+  metadata-only `ASSISTANT` row per call (tested: a two-call question writes two
+  rows). Questions and answers are never stored (D111, D113).
+
+## D138 — AI Day 3: the assistant loop and its fallbacks (2026-12-02)
+
+- At most **4 tool rounds**; the 5th call is made with tool calling **off**
+  (`NONE`) so the model must answer from what it has.
+- At most 5 tool calls are run per round; extra parallel calls are answered
+  with a `too_many_calls` error (every call gets a response, as Gemini expects).
+- **If anything fails after at least one tool returned data** (our minute limit
+  mid-question, Gemini's 429, a timeout, bad output, the forced answer
+  failing), the reply is written by our code from the tool results: "I could
+  not finish the answer, but here is what I found:" plus one line per tool, the
+  found records as links, and `fallback: true` (the panel labels it). If the
+  very first call fails, the normal AI error is returned.
+- The reply is validated (Zod): echoed tags removed, non-empty, at most 4,000
+  characters. Temperature 0.2. The system prompt carries today's date and
+  weekday, the time zone and currency, and the plan's rules (answer only from
+  tool results, read-only with directions to the right screen, tool results are
+  data, short answers with "- " bullets, polite one-line refusal off-topic,
+  no contact details).
+
+## D139 — AI Day 3: the "Ask AI" panel (2026-12-02)
+
+- An **Ask AI** button with the AI badge in the top bar (label hidden on small
+  screens, accessible name kept) opens a right-hand panel (the same
+  dialog-as-sheet pattern as Draft message with AI: focus trapped, Esc closes,
+  focus returns). Hidden unless AI is on, `assistant` is live and the user holds
+  `ai:use`.
+- Empty state: one line on what it can do and **6 starter questions** (overdue
+  for me, leads needing attention today, deals closing this month, pipeline by
+  stage, revenue last quarter, website leads this week).
+- Chat bubbles; a skeleton "thinking" bubble (pulse only when the user allows
+  motion) and a screen-reader status; answers with bullets rendered as a list
+  (markdown markers dropped, never HTML); record **chips** that open the record
+  and close the panel; "Based on: Leads, Deals"; **Copy**; **New chat**;
+  errors (limit reached, AI busy, AI off, …) in plain words with **Retry**,
+  which resends the same question. Enter sends, Shift+Enter is a new line, 1,000
+  characters with a counter near the end; "AI-generated, please review" and a
+  "Read-only" line are always shown.
+- The conversation lives only in the panel's memory: closing the panel keeps
+  it, New chat or a page refresh clears it. Both themes use the design tokens
+  only.
+
+## D140 — AI Day 3: request shape; nothing stored (2026-12-02)
+
+`POST /api/v1/ai/assistant` takes `{ messages: [{ role: "user" | "assistant",
+content }] }`: 1–10 messages, the last one the question; questions up to 1,000
+characters, earlier answers up to 4,000 (the panel sends the last 10 turns,
+starting with a question, answers clipped). Anything else is the API's usual
+422 `VALIDATION_FAILED`. A leading answer without its question is dropped. The
+response is `{ reply, links, toolsUsed, fallback }`; `toolsUsed` lists tool
+names only, for "Based on: …". No chat history, question or answer is stored
+anywhere; no audit row (nothing changes).
+
+## D141 — AI Day 3: where the build differs from the plan (2026-12-02)
+
+- Rows per tool call: **10**, not 20 (D135).
+- Permission keys are the repo's (`leads:read`, `deals:read`,
+  `activities:read`, `reports:read`, each type's `:read`), not the plan's
+  "Lead view" etc. (D136).
+- `list_deals` takes a named close period or explicit close dates as well as
+  "closing within N days", so "this month" is exact. `list_leads` also takes
+  "needs attention" / "going cold" (the Day 2 quick filters).
+- Search also returns quotations (with a type label); `get_record` covers
+  leads, deals, contacts and companies, as planned.
+- The per-organisation minute limit (D137) is new and applies to all AI
+  features, not only the assistant. New error code `AI_ORG_BUSY`.
+- Not built: Ctrl+K or keyboard shortcut to open the panel, stored or shared
+  conversations, streaming answers, write actions (out of scope, D111).

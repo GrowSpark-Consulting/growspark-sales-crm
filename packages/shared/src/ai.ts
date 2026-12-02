@@ -19,6 +19,8 @@ export const AI_ERRORS = {
   AI_DISABLED: { status: 503, message: 'AI features are turned off.' },
   AI_RATE_LIMITED: { status: 429, message: "You've reached the AI limit for now. Try again later." },
   AI_PROVIDER_BUSY: { status: 429, message: 'AI is busy. Try again in a minute.' },
+  /** Our own per-organisation per-minute limit (D137); Gemini's own 429 stays AI_PROVIDER_BUSY. */
+  AI_ORG_BUSY: { status: 429, message: 'AI is busy. Try again in a minute.' },
   AI_TIMEOUT: { status: 504, message: 'AI took too long. Please try again.' },
   AI_BAD_OUTPUT: { status: 502, message: "AI returned something we couldn't use. Please try again." },
   AI_PROVIDER_ERROR: { status: 502, message: 'AI is unavailable right now.' },
@@ -52,7 +54,7 @@ export const aiUsageResponseSchema = z.object({
     enabled: z.boolean(),
     today: z.array(usageCountsSchema),
     last7Days: z.array(usageCountsSchema),
-    limits: z.object({ userHourly: z.number().int(), orgDaily: z.number().int() }),
+    limits: z.object({ userHourly: z.number().int(), orgDaily: z.number().int(), orgPerMinute: z.number().int() }),
   }),
 });
 export type AiUsageResponse = z.infer<typeof aiUsageResponseSchema>;
@@ -141,3 +143,81 @@ export const followUpRecipientResponseSchema = z.object({
   data: z.object({ hasEmail: z.boolean(), hasPhone: z.boolean() }),
 });
 export type FollowUpRecipientResponse = z.infer<typeof followUpRecipientResponseSchema>;
+
+// --- POST /ai/assistant (AI Day 3, D111, D134-D141) -------------------------
+
+/** The web app keeps the last turns; the server accepts at most this many per question. */
+export const ASSISTANT_MAX_MESSAGES = 10;
+/** A user question. */
+export const ASSISTANT_QUESTION_MAX = 1000;
+/** An earlier answer sent back as context (the web app trims longer ones). */
+export const ASSISTANT_PRIOR_ANSWER_MAX = 4000;
+/** Our cap on one answer. */
+export const ASSISTANT_REPLY_MAX = 4000;
+/** Worst case per question: 4 tool rounds plus the forced final answer. */
+export const ASSISTANT_MAX_TOOL_ROUNDS = 4;
+export const ASSISTANT_MAX_CALLS_PER_QUESTION = ASSISTANT_MAX_TOOL_ROUNDS + 1;
+
+export const ASSISTANT_TOOL_NAMES = [
+  'search_records',
+  'list_leads',
+  'lead_stats',
+  'list_deals',
+  'pipeline_summary',
+  'revenue_summary',
+  'list_tasks',
+  'get_record',
+] as const;
+export const assistantToolNameSchema = z.enum(ASSISTANT_TOOL_NAMES);
+export type AssistantToolName = z.infer<typeof assistantToolNameSchema>;
+
+/** The words under an answer ("Based on: Leads, Deals"). Display only. */
+export const ASSISTANT_TOOL_SOURCE_LABELS: Record<AssistantToolName, string> = {
+  search_records: 'Search',
+  list_leads: 'Leads',
+  lead_stats: 'Lead stats',
+  list_deals: 'Deals',
+  pipeline_summary: 'Pipeline',
+  revenue_summary: 'Revenue',
+  list_tasks: 'Tasks',
+  get_record: 'Record details',
+};
+
+export const ASSISTANT_LINK_TYPES = ['lead', 'deal', 'contact', 'company', 'quotation'] as const;
+export const assistantLinkTypeSchema = z.enum(ASSISTANT_LINK_TYPES);
+export type AssistantLinkType = z.infer<typeof assistantLinkTypeSchema>;
+
+const assistantMessageSchema = z.discriminatedUnion('role', [
+  z.object({ role: z.literal('user'), content: z.string().trim().min(1).max(ASSISTANT_QUESTION_MAX) }),
+  z.object({ role: z.literal('assistant'), content: z.string().trim().min(1).max(ASSISTANT_PRIOR_ANSWER_MAX) }),
+]);
+
+export const assistantRequestSchema = z
+  .object({
+    messages: z.array(assistantMessageSchema).min(1).max(ASSISTANT_MAX_MESSAGES),
+  })
+  .refine((value) => value.messages[value.messages.length - 1]?.role === 'user', {
+    message: 'The last message must be the question',
+    path: ['messages'],
+  });
+export type AssistantRequest = z.infer<typeof assistantRequestSchema>;
+
+export const assistantLinkSchema = z.object({
+  type: assistantLinkTypeSchema,
+  id: z.string(),
+  label: z.string(),
+});
+export type AssistantLink = z.infer<typeof assistantLinkSchema>;
+
+export const assistantResponseSchema = z.object({
+  data: z.object({
+    reply: z.string(),
+    /** Records found by the tools, never taken from the model's text. */
+    links: z.array(assistantLinkSchema),
+    /** Tool names used, in order, without repeats (for "Based on: ..."). */
+    toolsUsed: z.array(assistantToolNameSchema),
+    /** True when the reply was written by our code from the tool results because the AI could not finish. */
+    fallback: z.boolean(),
+  }),
+});
+export type AssistantResponse = z.infer<typeof assistantResponseSchema>;

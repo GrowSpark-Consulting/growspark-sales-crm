@@ -37,7 +37,7 @@ import { LEAD_SCORE_CONFIG } from './scoring-config.js';
  */
 
 /** In a batch, these stop the run instead of falling back: carrying on would only burn more quota. */
-const LIMIT_CODES: ReadonlySet<AiErrorCode> = new Set(['AI_RATE_LIMITED', 'AI_PROVIDER_BUSY']);
+const LIMIT_CODES: ReadonlySet<AiErrorCode> = new Set(['AI_RATE_LIMITED', 'AI_PROVIDER_BUSY', 'AI_ORG_BUSY']);
 
 type ScoreOutcome =
   | { kind: 'scored'; result: ScoreLeadResponse['data']; name: string; previousScore: number | null }

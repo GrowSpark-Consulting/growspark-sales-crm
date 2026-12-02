@@ -314,11 +314,11 @@ describe('POST /ai/follow-up: the master switch and the limits', () => {
 });
 
 describe('GET /ai/status and GET /ai/usage', () => {
-  it('status: any signed-in user sees whether AI is on; follow-up and lead scoring are live, the assistant is not yet', async () => {
+  it('status: any signed-in user sees whether AI is on; all three features are live (D134)', async () => {
     const { staff } = await setup();
     const res = await staff.get('/api/v1/ai/status');
     expect(res.status).toBe(200);
-    expect(res.body.data).toEqual({ enabled: true, features: { followUp: true, leadScore: true, assistant: false } });
+    expect(res.body.data).toEqual({ enabled: true, features: { followUp: true, leadScore: true, assistant: true } });
 
     setAiConfigOverride({ enabled: false });
     expect((await staff.get('/api/v1/ai/status')).body.data).toEqual({
@@ -352,7 +352,7 @@ describe('GET /ai/status and GET /ai/usage', () => {
     expect((await staff.get('/api/v1/ai/usage')).status).toBe(403);
     const res = await admin.get('/api/v1/ai/usage');
     expect(res.status).toBe(200);
-    expect(res.body.data.limits).toEqual({ userHourly: 30, orgDaily: 400 });
+    expect(res.body.data.limits).toEqual({ userHourly: 30, orgDaily: 400, orgPerMinute: 12 });
     expect(res.body.data.enabled).toBe(true);
     expect(res.body.data.today).toEqual([
       { feature: 'FOLLOW_UP', status: 'OK', count: 1 },

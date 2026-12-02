@@ -345,6 +345,20 @@ export {
   followUpRequestSchema,
   followUpModelOutputSchema,
   followUpResponseSchema,
+  ASSISTANT_MAX_MESSAGES,
+  ASSISTANT_QUESTION_MAX,
+  ASSISTANT_PRIOR_ANSWER_MAX,
+  ASSISTANT_REPLY_MAX,
+  ASSISTANT_MAX_TOOL_ROUNDS,
+  ASSISTANT_MAX_CALLS_PER_QUESTION,
+  ASSISTANT_TOOL_NAMES,
+  ASSISTANT_TOOL_SOURCE_LABELS,
+  ASSISTANT_LINK_TYPES,
+  assistantToolNameSchema,
+  assistantLinkTypeSchema,
+  assistantRequestSchema,
+  assistantLinkSchema,
+  assistantResponseSchema,
 } from './ai.js';
 export type {
   AiFeature,
@@ -362,6 +376,11 @@ export type {
   FollowUpRecipientQuery,
   FollowUpRecipientResponse,
   FollowUpResponse,
+  AssistantToolName,
+  AssistantLinkType,
+  AssistantRequest,
+  AssistantLink,
+  AssistantResponse,
 } from './ai.js';
 export {
   SCORE_BANDS,

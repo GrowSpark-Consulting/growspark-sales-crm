@@ -43,6 +43,14 @@ describe('AI environment variables', () => {
     expect(off.success && off.data.AI_ENABLED).toBe(false);
   });
 
+  it('AI_ORG_MINUTE_LIMIT defaults to 12 and must be a positive whole number (D137)', () => {
+    const blank = parseEnv({ ...base, AI_ORG_MINUTE_LIMIT: '' });
+    expect(blank.success && blank.data.AI_ORG_MINUTE_LIMIT).toBe(12);
+    const set = parseEnv({ ...base, AI_ORG_MINUTE_LIMIT: '5' });
+    expect(set.success && set.data.AI_ORG_MINUTE_LIMIT).toBe(5);
+    expect(parseEnv({ ...base, AI_ORG_MINUTE_LIMIT: '0' }).success).toBe(false);
+  });
+
   it('rejects an invalid switch or provider', () => {
     expect(parseEnv({ ...base, AI_ENABLED: 'yes' }).success).toBe(false);
     expect(parseEnv({ ...base, AI_PROVIDER: 'openai' }).success).toBe(false);
@@ -58,6 +66,7 @@ describe('isAiAvailable', () => {
     timeoutMs: 1000,
     userHourlyLimit: 30,
     orgDailyLimit: 400,
+    orgMinuteLimit: 12,
     ...overrides,
   });
 

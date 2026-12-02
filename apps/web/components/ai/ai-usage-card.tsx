@@ -56,7 +56,7 @@ export function AiUsageCard({ isAdmin }: { isAdmin: boolean }) {
         </table>
       </div>
       <p className="text-sm text-ink-muted">
-        Limits: {data.limits.userHourly} calls per person per hour, {data.limits.orgDaily} per day for the whole organisation. Only counts are
+        Limits: {data.limits.userHourly} calls per person per hour, {data.limits.orgDaily} per day and {data.limits.orgPerMinute} a minute for the whole organisation. Only counts are
         stored, never what was asked or answered.
       </p>
     </section>

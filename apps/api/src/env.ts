@@ -93,6 +93,8 @@ const envSchema = z
     AI_TIMEOUT_MS: z.preprocess(blankToUndefined, z.coerce.number().int().positive().default(20000)),
     AI_USER_HOURLY_LIMIT: z.preprocess(blankToUndefined, z.coerce.number().int().positive().default(30)),
     AI_ORG_DAILY_LIMIT: z.preprocess(blankToUndefined, z.coerce.number().int().positive().default(400)),
+    // D137: all AI calls of one organisation in the last 60 seconds (keeps us under Gemini's free 15 a minute).
+    AI_ORG_MINUTE_LIMIT: z.preprocess(blankToUndefined, z.coerce.number().int().positive().default(12)),
   })
   .superRefine((value, ctx) => {
     const schemaMismatch = checkDatabaseSchemaConsistency(value.DATABASE_URL, value.DATABASE_SCHEMA);

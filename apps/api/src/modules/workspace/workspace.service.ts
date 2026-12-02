@@ -134,6 +134,54 @@ async function monthlyRevenue(ctx: RequestContext, now: Date, timeZone: string, 
   })));
 }
 
+/**
+ * Leads created in [from, to), archived excluded, counted by their current
+ * status (AI assistant lead_stats, D136). Same population as countLeads.
+ */
+export async function leadStatusCounts(ctx: RequestContext, from: Date, to: Date, ownerId?: string): Promise<{ status: string; count: number }[]> {
+  return prisma.$queryRaw<{ status: string; count: number }[]>`
+    SELECT status::text AS status, COUNT(*)::int AS count FROM leads
+    WHERE organization_id = ${ctx.orgId}::uuid AND archived_at IS NULL
+      AND created_at >= ${from} AND created_at < ${to}
+      ${ownerId ? Prisma.sql`AND owner_id = ${ownerId}::uuid` : Prisma.empty}
+    GROUP BY status ORDER BY count DESC, status
+  `;
+}
+
+/** At most this many months per revenue-by-month request. */
+export const WON_REVENUE_MAX_MONTHS = 24;
+
+/**
+ * Won revenue per organisation calendar month for [from, to) (AI assistant
+ * revenue_summary, D136): each month is clipped to the range, so the months
+ * add up to wonRevenue(from, to). Months come from the same wonRevenue as
+ * Home's monthly chart. At most WON_REVENUE_MAX_MONTHS, the latest ones;
+ * `truncated` says when earlier months were left out.
+ */
+export async function wonRevenueByMonth(
+  ctx: RequestContext,
+  from: Date,
+  to: Date,
+  timeZone: string,
+  ownerId?: string,
+): Promise<{ months: { month: string; value: string }[]; truncated: boolean }> {
+  const months: { month: string; start: Date; end: Date }[] = [];
+  let cursor = orgMonthBounds(new Date(to.getTime() - 1), timeZone);
+  while (cursor.end > from) {
+    months.unshift({
+      month: orgDateKey(cursor.start, timeZone).slice(0, 7),
+      start: cursor.start < from ? from : cursor.start,
+      end: cursor.end > to ? to : cursor.end,
+    });
+    if (cursor.start <= from) break;
+    cursor = orgMonthBounds(new Date(cursor.start.getTime() - 1), timeZone);
+  }
+  const truncated = months.length > WON_REVENUE_MAX_MONTHS;
+  const kept = truncated ? months.slice(-WON_REVENUE_MAX_MONTHS) : months;
+  const values = await Promise.all(kept.map(({ start, end }) => wonRevenue(ctx, start, end, ownerId)));
+  return { months: kept.map(({ month }, index) => ({ month, value: values[index]! })), truncated };
+}
+
 export interface ReportingRange {
   timeZone: string;
   /** Half-open UTC instants: [from, to). */

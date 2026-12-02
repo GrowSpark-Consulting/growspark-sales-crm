@@ -152,6 +152,77 @@ export async function listDeals(ctx: RequestContext, query: ListDealsQuery): Pro
   return { data: rows.map((deal) => toDealResponse(deal)), meta: buildPaginationMeta(query, total) };
 }
 
+export interface DealSummaryRow {
+  id: string;
+  name: string;
+  value: string;
+  currency: string;
+  probability: number;
+  status: Deal['status'];
+  /** YYYY-MM-DD, like the API's deal responses. */
+  expectedCloseDate: string | null;
+  companyName: string;
+  stageName: string;
+  ownerName: string | null;
+}
+
+/**
+ * A compact deal list for the AI assistant's list_deals tool (D136): the same
+ * filters as listDeals (buildDealsWhere), plus an optional expected-close-date
+ * window as inclusive calendar dates (YYYY-MM-DD; the column is a date). With
+ * a window the soonest close date comes first, otherwise the newest deal.
+ * Names come from the same organisation (every deal write enforces that).
+ */
+export async function listDealSummaries(
+  ctx: RequestContext,
+  query: ListDealsQuery,
+  options: { closeFrom?: string; closeTo?: string; take: number },
+): Promise<{ rows: DealSummaryRow[]; total: number; totalValue: string }> {
+  const closeWindow =
+    options.closeFrom || options.closeTo
+      ? {
+          expectedCloseDate: {
+            ...(options.closeFrom ? { gte: new Date(`${options.closeFrom}T00:00:00.000Z`) } : {}),
+            ...(options.closeTo ? { lte: new Date(`${options.closeTo}T00:00:00.000Z`) } : {}),
+          },
+        }
+      : {};
+  const where: Prisma.DealWhereInput = { ...buildDealsWhere(ctx, query), ...closeWindow };
+  const orderBy: Prisma.DealOrderByWithRelationInput[] = options.closeFrom || options.closeTo
+    ? [{ expectedCloseDate: 'asc' }, { id: 'asc' }]
+    : [{ createdAt: 'desc' }, { id: 'asc' }];
+  const [rows, total] = await Promise.all([
+    prisma.deal.findMany({
+      where,
+      orderBy,
+      take: options.take,
+      select: {
+        id: true, name: true, value: true, currency: true, probability: true, status: true, expectedCloseDate: true,
+        company: { select: { name: true } }, stage: { select: { name: true } }, owner: { select: { name: true } },
+      },
+    }),
+    prisma.deal.count({ where }),
+  ]);
+  // Summed in Postgres over NUMERIC, like every other money total.
+  const sum = await prisma.deal.aggregate({ where, _sum: { value: true } });
+  return {
+    total,
+    totalValue: (sum._sum.value ?? new PrismaRuntime.Decimal(0)).toFixed(2),
+    rows: rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      value: row.value.toFixed(2),
+      currency: row.currency,
+      probability: row.probability,
+      status: row.status,
+      expectedCloseDate: row.expectedCloseDate ? row.expectedCloseDate.toISOString().slice(0, 10) : null,
+      companyName: row.company.name,
+      stageName: row.stage.name,
+      ownerName: row.owner?.name ?? null,
+    })),
+  };
+}
+
 export interface DealExportRow extends Deal {
   owner: { name: string } | null;
   company: { name: string };

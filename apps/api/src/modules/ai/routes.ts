@@ -3,6 +3,9 @@ import {
   PERMISSIONS,
   aiStatusResponseSchema,
   aiUsageResponseSchema,
+  assistantRequestSchema,
+  assistantResponseSchema,
+  type AssistantRequest,
   followUpRecipientQuerySchema,
   followUpRecipientResponseSchema,
   followUpRequestSchema,
@@ -30,6 +33,7 @@ import { generateFollowUp } from './followUp/follow-up.service.js';
 import { scoreLead, scoreLeadsBatch } from './leadScore/lead-score.service.js';
 import { getLeadScoreSummary } from '../leads/leads.service.js';
 import { getAiUsageSummary } from './usage.js';
+import { askAssistant } from './assistant/assistant.service.js';
 
 /**
  * /api/v1/ai/* (the plan says /api/ai/*; this API's convention is /api/v1).
@@ -63,7 +67,7 @@ export function registerAiRoutes(app: Application): void {
         const enabled = isAiAvailable();
         // Each flag turns true only once that day's work ships.
         res.status(200).json(
-          aiStatusResponseSchema.parse({ data: { enabled, features: { followUp: enabled, leadScore: enabled, assistant: false } } }),
+          aiStatusResponseSchema.parse({ data: { enabled, features: { followUp: enabled, leadScore: enabled, assistant: enabled } } }),
         );
       } catch (err) {
         next(err);
@@ -161,6 +165,25 @@ export function registerAiRoutes(app: Application): void {
         const ctx = req.ctx!;
         requireLeadUpdate(ctx);
         res.status(200).json(scoreBatchResponseSchema.parse({ data: await scoreLeadsBatch(ctx, req.body as ScoreBatchRequest) }));
+      } catch (err) {
+        next(err);
+      }
+    },
+  });
+
+  // AI Day 3 (D111, D134-D141): the read-only assistant. Needs ai:use; each
+  // tool then checks its own data permission. Nothing is stored except one
+  // metadata-only usage row per model call.
+  defineRoute({
+    app,
+    method: 'post',
+    path: '/api/v1/ai/assistant',
+    auth: PERMISSIONS.AI_USE,
+    validate: { body: assistantRequestSchema },
+    handler: async (req, res, next) => {
+      try {
+        const data = await askAssistant(req.ctx!, req.body as AssistantRequest);
+        res.status(200).json(assistantResponseSchema.parse({ data }));
       } catch (err) {
         next(err);
       }

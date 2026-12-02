@@ -11,6 +11,7 @@ process.env.AI_ENABLED = 'true';
 process.env.AI_PROVIDER = 'fake';
 process.env.AI_USER_HOURLY_LIMIT = '30';
 process.env.AI_ORG_DAILY_LIMIT = '400';
+process.env.AI_ORG_MINUTE_LIMIT = '12';
 process.env.AI_TIMEOUT_MS = '20000';
 delete process.env.GEMINI_API_KEY;
 delete process.env.GEMINI_MODEL;

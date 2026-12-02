@@ -216,7 +216,7 @@ there is no path where hiding a button is the actual security control.
 ## AI features
 
 Optional, off by default, and the CRM works the same without them. Plan and
-decisions: `docs/decisions.md` D106–D131.
+decisions: `docs/decisions.md` D106–D141.
 
 **Built so far:** the shared AI foundation and **Draft message with AI** on lead
 and deal pages: an Email | WhatsApp switch, a purpose and tone, an editable draft
@@ -252,8 +252,21 @@ summary strip (donut, quick filters Hot / Needs attention / Going cold / Stale
 score / Not scored, "Score N unscored leads"), and batch scoring runs in a
 dialog with progress, results and Continue. Today has "Hot leads needing
 attention"; Reports has "Lead quality" (bands and average score by source,
-scored leads only). None of these make an extra AI call. The "Ask AI"
-assistant is not built yet; `GET /api/v1/ai/status` reports `assistant: false`.
+scored leads only). None of these make an extra AI call.
+
+**Ask AI** (D134–D141): an "Ask AI" button in the top bar opens a side panel
+that answers questions about leads, deals, the pipeline, revenue and tasks
+("Which deals close this month?", "What's overdue for me?"), with chips that
+open the records it found. It is **read-only**: the model can only ask for one
+of eight lookup tools (`search_records`, `list_leads`, `lead_stats`,
+`list_deals`, `pipeline_summary`, `revenue_summary`, `list_tasks`,
+`get_record`); our code checks the user's permission for each one, runs the
+existing services, and sends back at most 10 trimmed rows — never email,
+phone, enquiry text or notes. At most 4 lookup rounds per question, then one
+final answer; if the AI fails after something was found, our code answers with
+what was found. Links come only from the lookups, never from the model's text.
+Nothing about the conversation is stored (closing the panel keeps it; a refresh
+or "New chat" clears it).
 
 **Turn it on (API, `apps/api/.env`):** all values are blank in
 `.env.example`; fill in your own. The key stays server-side and is never used
@@ -265,7 +278,8 @@ by the web app.
 | `AI_PROVIDER` | `gemini` (default) or `fake` (tests force this). |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | From Google AI Studio. The model id is config, never hard-coded. |
 | `AI_TIMEOUT_MS` | Give up on one call after this long (default 20000). |
-| `AI_USER_HOURLY_LIMIT`, `AI_ORG_DAILY_LIMIT` | Our own caps, counted from the database (defaults 30 and 400). |
+| `AI_USER_HOURLY_LIMIT`, `AI_ORG_DAILY_LIMIT` | Our own caps, counted from the database (defaults 30 and 400). An Ask AI question only starts when there is room for 5 calls. |
+| `AI_ORG_MINUTE_LIMIT` | All AI calls of the organisation in any 60 seconds, every feature together (default 12). Over it: "AI is busy. Try again in a minute." (`AI_ORG_BUSY`). |
 
 If the key or model is missing the API still starts; AI endpoints answer
 `AI_DISABLED` (503) and the AI buttons stay hidden.
@@ -285,7 +299,10 @@ and three leads-list parameters, `sort=aiScore:desc` (unscored last),
 `priorityBand=HOT,WARM,COLD,UNSCORED` (the effective priority: the override if
 set, otherwise the band) and `quick=NEEDS_ATTENTION|GOING_COLD|STALE_SCORE`.
 `GET /api/v1/leads/:id` also returns `scoreDetails` (the rules applied to the
-current details).
+current details). `POST /assistant` (`ai:use`; each lookup then needs its own
+read permission) takes `{ "messages": [{ "role": "user", "content": "..." }] }`
+(up to 10 turns, the last one the question) and answers
+`{ reply, links, toolsUsed, fallback }`.
 
 **Rules the code follows:** CRM code only talks to our `AiProvider` interface
 (one file imports Google's SDK); the model only sees fields a context builder

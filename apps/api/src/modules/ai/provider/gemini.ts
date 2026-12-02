@@ -3,6 +3,7 @@ import { parseModelJson } from './json.js';
 import type {
   AiChatMessage,
   AiProvider,
+  AiToolChoice,
   AiUsage,
   ChatWithToolsRequest,
   ChatWithToolsResult,
@@ -17,9 +18,19 @@ import type {
  * error handling are unit-tested with a fake client (no key, no network).
  */
 
+/** One part of a model turn, as the SDK returns it (only the fields we read; anything else is kept untouched). */
+export interface GeminiPartLike {
+  text?: string | undefined;
+  thought?: boolean | undefined;
+  thoughtSignature?: string | undefined;
+  functionCall?: { id?: string | undefined; name?: string | undefined; args?: Record<string, unknown> | undefined } | undefined;
+  [key: string]: unknown;
+}
+
 export interface GeminiResponseLike {
   text?: string | undefined;
-  functionCalls?: { name?: string | undefined; args?: Record<string, unknown> | undefined }[] | undefined;
+  functionCalls?: { id?: string | undefined; name?: string | undefined; args?: Record<string, unknown> | undefined }[] | undefined;
+  candidates?: { content?: { role?: string | undefined; parts?: GeminiPartLike[] | undefined } | undefined }[] | undefined;
   usageMetadata?: { promptTokenCount?: number | undefined; candidatesTokenCount?: number | undefined } | undefined;
 }
 
@@ -37,12 +48,20 @@ export interface GeminiProviderOptions {
 
 interface GeminiPart {
   text?: string;
-  functionCall?: { name: string; args: Record<string, unknown> };
-  functionResponse?: { name: string; response: Record<string, unknown> };
+  functionCall?: { id?: string; name: string; args: Record<string, unknown> };
+  functionResponse?: { id?: string; name: string; response: Record<string, unknown> };
+  [key: string]: unknown;
 }
 interface GeminiContent {
   role: 'user' | 'model';
   parts: GeminiPart[];
+}
+
+/** A model turn we kept from an earlier response, recognisable when it comes back in the history. */
+function isModelContent(value: unknown): value is GeminiContent {
+  if (!value || typeof value !== 'object') return false;
+  const content = value as { role?: unknown; parts?: unknown };
+  return content.role === 'model' && Array.isArray(content.parts) && content.parts.length > 0;
 }
 
 /** Maps anything the SDK throws to one of our codes. Never includes the prompt or the key. */
@@ -66,7 +85,13 @@ function toUsage(model: string, response: GeminiResponseLike): AiUsage {
   };
 }
 
-/** Gemini wants alternating roles; consecutive tool results must share one "user" turn. */
+/**
+ * Gemini wants alternating roles; consecutive tool results must share one
+ * "user" turn. A tool-call turn that came from Gemini is sent back exactly as
+ * Gemini sent it (every part, including `thoughtSignature` and call ids):
+ * Gemini 3 models reject the next round if the signature is missing, so
+ * rebuilding the calls from name and args alone is not enough (D134).
+ */
 function toContents(messages: AiChatMessage[]): GeminiContent[] {
   const contents: GeminiContent[] = [];
   const push = (role: 'user' | 'model', part: GeminiPart) => {
@@ -81,12 +106,59 @@ function toContents(messages: AiChatMessage[]): GeminiContent[] {
     if (message.role === 'user') push('user', { text: message.content });
     else if (message.role === 'assistant') push('model', { text: message.content });
     else if (message.role === 'assistant_tool_calls') {
-      for (const call of message.calls) push('model', { functionCall: { name: call.name, args: call.args } });
+      if (isModelContent(message.providerContent)) {
+        // Copy the array (never mutate what the caller holds); keep each part as it is.
+        contents.push({ role: 'model', parts: [...message.providerContent.parts] });
+      } else {
+        for (const call of message.calls) {
+          push('model', { functionCall: { ...(call.id ? { id: call.id } : {}), name: call.name, args: call.args } });
+        }
+      }
     } else {
-      push('user', { functionResponse: { name: message.name, response: { result: message.result } } });
+      push('user', {
+        functionResponse: { ...(message.callId ? { id: message.callId } : {}), name: message.name, response: { result: message.result } },
+      });
     }
   }
   return contents;
+}
+
+/** The SDK's function-calling config for our tool choice. */
+function toToolConfig(choice: AiToolChoice | undefined): Record<string, unknown> {
+  if (choice?.mode === 'NONE') return { functionCallingConfig: { mode: 'NONE' } };
+  if (choice?.allowedNames && choice.allowedNames.length > 0) {
+    // The SDK honours allowedFunctionNames only with ANY or VALIDATED. VALIDATED
+    // is "call one of these tools or answer in text": AUTO, restricted.
+    return { functionCallingConfig: { mode: 'VALIDATED', allowedFunctionNames: choice.allowedNames } };
+  }
+  return { functionCallingConfig: { mode: 'AUTO' } };
+}
+
+interface ParsedTurn {
+  parts: GeminiPartLike[];
+  text: string;
+  calls: { id?: string; name: string; args: Record<string, unknown> }[];
+}
+
+/**
+ * Reads the first candidate's parts. Thought parts never become the answer.
+ * Falls back to the SDK's `text` / `functionCalls` getters for a response
+ * that carries no candidate parts.
+ */
+function parseTurn(response: GeminiResponseLike): ParsedTurn {
+  const parts = response.candidates?.[0]?.content?.parts ?? [];
+  const fromParts = parts.length > 0;
+  const rawCalls = fromParts ? parts.flatMap((part) => (part.functionCall ? [part.functionCall] : [])) : (response.functionCalls ?? []);
+  const calls = rawCalls
+    .filter((call): call is { id?: string; name: string; args?: Record<string, unknown> } => typeof call.name === 'string' && call.name !== '')
+    .map((call) => ({ ...(typeof call.id === 'string' && call.id !== '' ? { id: call.id } : {}), name: call.name, args: call.args ?? {} }));
+  const text = fromParts
+    ? parts
+        .filter((part) => typeof part.text === 'string' && part.thought !== true)
+        .map((part) => part.text as string)
+        .join('')
+    : (response.text ?? '');
+  return { parts, text: text.trim(), calls };
 }
 
 export function createGeminiProvider(options: GeminiProviderOptions): AiProvider {
@@ -139,6 +211,7 @@ export function createGeminiProvider(options: GeminiProviderOptions): AiProvider
         contents: toContents(request.messages),
         config: {
           systemInstruction: request.system,
+          // Declarations stay even in NONE mode: the history holds calls to them.
           tools: [
             {
               functionDeclarations: request.tools.map((tool) => ({
@@ -148,18 +221,21 @@ export function createGeminiProvider(options: GeminiProviderOptions): AiProvider
               })),
             },
           ],
+          toolConfig: toToolConfig(request.toolChoice),
           ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
           ...(request.maxOutputTokens !== undefined ? { maxOutputTokens: request.maxOutputTokens } : {}),
         },
       });
       const usage = toUsage(model, response);
-      const calls = (response.functionCalls ?? []).filter((c): c is { name: string; args?: Record<string, unknown> } => typeof c.name === 'string' && c.name !== '');
-      if (calls.length > 0) {
-        return { kind: 'tool_calls', calls: calls.map((c) => ({ name: c.name, args: c.args ?? {} })), usage };
+      const turn = parseTurn(response);
+      // In NONE mode a stray call is ignored; only the text counts.
+      if (turn.calls.length > 0 && request.toolChoice?.mode !== 'NONE') {
+        const providerContent: GeminiContent | undefined =
+          turn.parts.length > 0 ? { role: 'model', parts: turn.parts as GeminiPart[] } : undefined;
+        return { kind: 'tool_calls', calls: turn.calls, ...(providerContent ? { providerContent } : {}), usage };
       }
-      const text = response.text?.trim();
-      if (!text) throw new AiError('AI_BAD_OUTPUT');
-      return { kind: 'text', text, usage };
+      if (!turn.text) throw new AiError('AI_BAD_OUTPUT');
+      return { kind: 'text', text: turn.text, usage };
     },
   };
 }

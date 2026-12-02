@@ -74,6 +74,14 @@ async function leadSources({ ctx, range, ownerId }: ReportContext): Promise<Repo
   return { rows, totals: { created, converted, conversionRate } };
 }
 
+/**
+ * The Lead sources report for any range, for the AI assistant's lead_stats
+ * tool (D136). The exact same query as the Reports page, so the two agree.
+ */
+export function getLeadSourceStats(ctx: RequestContext, range: ReportingRange, ownerId?: string): Promise<ReportsData['leadSources']> {
+  return leadSources({ ctx, range, ownerId, now: new Date() });
+}
+
 /** 3. Sales performance by owner: deals closed (closed_at) in the range — Won count and value, Lost count, win rate. */
 async function salesByOwner({ ctx, range, ownerId }: ReportContext): Promise<ReportsData['salesByOwner']> {
   const [rows, closed, value, rate] = await Promise.all([
