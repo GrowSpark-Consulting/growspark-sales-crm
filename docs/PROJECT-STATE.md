@@ -2092,6 +2092,21 @@ skipping D3/D5, presumably reserved in the user's own roadmap).
 - D175 — "Draft with Aira" panel redesign: sheet, header, mode control, settings pills (native selects), context strip, states, keyboard, reused Aira pieces (`SkeletonLines`, `useCopyToClipboard`, `ErrorCard`), copy in `DRAFT_COPY`
 - D176 — "Log as activity" (confirmed, editable title, NOTE) replaces "Save as note"
 - D177 — Differences from the request (understood strip arrives with the draft, native selects, templates migration asked and approved, rule-based cadence, etc.)
+- D178 — Aira rich answers: tools offer displays (`b1`…) built from their own rows (table ≤10 rows, bar/line chart); the model picks one and 2–3 follow-up chips in an `<answer_meta>` trailer on the same answer; no extra AI call; figures only from tool results; Show data table; no draw animation under reduced motion
+- D179 — `propose_task` writes nothing: due words resolved in org time (10:00 default), linked record verified, `activities:write` needed; the task card's **Create task** alone calls `POST /api/v1/activities`; "Nothing is saved until you confirm."
+- D180 — Answer feedback: migration `20261203120000_add_assistant_feedback` (table `assistant_feedback`, metadata only, strict schema), `POST /ai/assistant/feedback` (`ai:use`, 60/hour/person), 7-day counts on the AI usage card; applied to `crm_test` only
+- D181 — "Catch me up": `get_record` `detail: "catch_up"` (6 activities with redacted 160-char note snippets, overdue flags, last contact, latest quotation); amends D135
+- D182 — Voice input: browser SpeechRecognition (Chrome/Edge), hidden elsewhere; EN/HI/TA remembered in `growspark.airaVoiceLanguage`; fills the box, never sends; Esc/second click stops
+- D183 — Truthful copy ("Insights, answers and tasks", new greeting, no "read-only" claims, scan test), figure typography, list-page starters, product guide update
+- D184 — Differences from the request (trailer not JSON mode, fallback keeps last display, contact/company tasks allowed, weekday = next one, table-counted feedback limit, catch-up notes, explicit-date bug fixed)
+- D185 — Aira speed: one info-level `assistant request timing` log line per request (metadata only), failure classes, `thinkingLevel: "minimal"` for assistant calls only (already the model's default), parallel lookups per round, one 503/timeout retry within the 5 × AI_TIMEOUT_MS budget (never 429), prompt + schemas 26,189 → 25,106 chars
+- D186 — Aira fallback: `fallbackReason` (busy/slow/limit/error) with wording from `ASSISTANT_FALLBACK_LEAD`, Try again (not after a limit), no zero-row tables or one-point charts, plain empty answers ("No open deals are expected to close this month.")
+- D187 — Differences from the request (four wordings, "usage limit for now" not "today's limit", no Try again after a limit, budget = existing worst case, thinking was already minimal)
+- D188 — AI usage card moved from Settings → Organisation to Settings → Audit log, tab **AI usage** (`?tab=ai-usage`) next to **Activity** (default); same card and API; Staff → /forbidden; card gains loading and failure states
+- D189 — `propose_task` title optional; default "Follow up with <record name>" (also replaces generic titles), always ≤ 120 chars
+- D190 — Task card and thumbs state stored on the conversation turn (survive close/reopen, page changes; New chat clears); created card never offers Create task again; double-click guard; client-side duplicate check (same title, due moment, record, by this person, last 10 min) asks "A task like this already exists, create another?"
+- D191 — Task card date/time: container query, stacked below 20rem, 9rem time column above
+- D192 — Differences from the request (card loading/failure states, Staff redirect, client-side duplicate check, generic titles replaced, title shown on created card, guide test instead of snapshot change)
 
 ## 10. Gotchas and lessons learned
 
@@ -2601,6 +2616,8 @@ skipping D3/D5, presumably reserved in the user's own roadmap).
 
 ## 14. Open questions and unverified items
 
+- **Aira speed and fallback (D185–D187) are tested with the fake provider and jsdom only.** Not verified: real timing numbers (read the `assistant request timing` line in the API terminal after asking a question); that Gemini accepts `thinkingLevel: "minimal"` for the configured model (the adapter drops it on a 400 that names thinking); that Gemini actually returns several function calls in one turn after the new prompt line; how the Try again button looks in both themes. The "pill overlap" mentioned in the 2026-12-03 speed prompt was not identified (not described in the prompt).
+- **Aira upgrade (D178–D184) is tested with the fake provider and jsdom only.** Not verified: whether the real model reliably writes the `<answer_meta>` trailer (without it there is simply no table, chart or chips), picks a sensible display, and calls `propose_task` with the right due word for Hindi and Tamil phrasing; how the tables and charts look in both themes, at phone width and under reduced motion; the task card's native date and time inputs in dark mode; and voice recognition quality for hi-IN and ta-IN in real Chrome and Edge. Migration `20261203120000_add_assistant_feedback` is applied to `crm_test` only: `crm_dev` needs `pnpm db:migrate`, staging needs `pnpm staging:migrate` before the push (the new API writes the new table and `/ai/usage` reads it).
 - **Aira polish and Draft with Aira (D164–D177) have not been seen in a browser, and no real Gemini call has drafted in Tamil or Hindi, replied to a pasted message, or produced subject alternatives.** Component tests cover behaviour (radar and beacon schedule with fake timers, glow and border classes, filled antenna dot, welcome card size, pill, 20s and hover pause; the panel's header, modes, settings, context strip, subject chips, quick edits, reply bubbles, understood strip, loading, error and empty states, templates, Log as activity, Create task, keyboard, reduced motion, no hex colours). Not verified: how the glow, rings and beacon actually look on both canvases, the welcome card's tail position against the capsule, the native pill selects' open lists in dark mode (browser-dependent), the sheet on a phone, real Tamil/Hindi quality and whether the model keeps names and numbers exactly, and whether it reliably returns `altSubjects`, `understood` and `customerTone`. The 15s radar plus 45s beacon is more frequent than before: if it feels busy in daily use, the values are all in `RADAR`.
 - **Aira (D147–D163) has not been seen in a browser** (including the bot mascot's tilt and glance at 32px, and the radar's visibility on the light canvas). Component tests cover behaviour (visibility, capsule text and keycap, phone mark, Ctrl+J, Esc, reduced-motion classes, mascot shapes and expression classes, radar schedule with fake timers, welcome card, page starters, record context, greeting, skeleton, Jump to latest, Copied, escaping, error cards), but not the look: both themes, phone width and safe areas, the capsule and its overlapping circle, the blink and glance, the radar rings, the welcome card, the slide-in, the toast position against the launcher, and real screen-reader output. The real model's use of the CURRENT PAGE section ("Tell me about this lead") is also unverified.
 - **Ask AI follow-up (D142–D146) is tested with the fake provider only.** How well the real model routes how-to versus data questions, copes with Hinglish and typos, asks clarifying questions and follows up is for the user's real-key check (session log 2026-12-02, follow-up).
@@ -4449,3 +4466,142 @@ log just records that a session happened and what it covered.
   `pnpm staging:migrate` from `apps/api` together with the deploy.
 - Nothing committed or pushed; nothing run against staging; no `.env` read or
   edited; no dependency added.
+
+### 2026-12-03 (AI integration) — Aira upgrade: rich answers, catch-up, task proposals, feedback, voice (D178–D184)
+
+- **What**: tables and charts in answers plus follow-up chips, from the same
+  answer call via an `<answer_meta>` trailer (D178); `propose_task`, which
+  writes nothing, and a task card whose **Create task** alone calls
+  `POST /api/v1/activities` (D179); thumbs up/down stored as metadata only in
+  the new `assistant_feedback` table, 7-day counts on the AI usage card
+  (D180); "Catch me up" via `get_record` `detail: "catch_up"` with redacted
+  note snippets (D181, amends D135); browser voice input EN/HI/TA (D182);
+  truthful copy ("Insights, answers and tasks", new greeting, no "read-only"
+  claims), figure typography, list-page starters, product guide (D183);
+  differences from the request (D184).
+- **API**: new `assistant/answer.ts`, `assistant/blocks.ts`,
+  `assistant/feedback.service.ts`; `tools.ts` (displays, catch-up,
+  `propose_task`), `assistant.service.ts`, `format.ts` (due-word resolution),
+  `prompt.ts`, `product-guide.ts`, `routes.ts`, `usage.ts`. Shared:
+  block, follow-up, task-proposal and feedback schemas in `ai.ts`.
+- **Migration** `20261203120000_add_assistant_feedback`: applied to
+  `crm_test` only (`migrate status`: up to date). Still needed:
+  `pnpm db:migrate` (crm_dev) and, before pushing, `pnpm staging:migrate`
+  from `apps/api`.
+- **Web**: new `components/ai/aira-blocks.tsx`, `aira-task-card.tsx`,
+  `aira-feedback.tsx`, `aira-voice.tsx`, `lib/assistant-blocks.ts`,
+  `lib/assistant-task.ts`, `lib/voice-input.ts`; updated `aira-assistant.tsx`,
+  `aira-conversation.tsx`, `assistant-presentation.ts`, `ai-usage-card.tsx`,
+  `globals.css` (bar grow, line draw, pop, listening ring; all off under
+  reduced motion).
+- **Tests**: API new `tests/ai/assistant-rich.test.ts`,
+  `tests/ai/assistant-feedback.test.ts`; updated `assistant.test.ts`,
+  `assistant-tools.test.ts`, product-guide snapshot. Web new
+  `tests/components/aira-rich.test.tsx`, `tests/lib/assistant-rich.test.ts`;
+  updated `aira-assistant.test.tsx`, `assistant-presentation.test.ts`.
+- **Verification**: `pnpm typecheck` clean; `pnpm lint` 0 errors (the same 3
+  old warnings); **apps/web 555/555 (50 files)**, up from 525. **apps/api**:
+  the first full run had 1 failure, a 5s timeout in
+  `tests/reports/reconciliation.test.ts` (not touched by this work); full
+  output kept in the session scratchpad (`api-full-run1.txt`). The file then
+  passed alone (5/5) and a second full run passed **1073/1073 (121 files)**,
+  up from 1040.
+- **Bug found and fixed while testing**: explicit due dates ("2026-12-20")
+  were refused because the word normaliser turned hyphens into underscores.
+- Nothing committed or pushed; nothing run against staging; no `.env` read or
+  edited; no dependency added.
+
+### 2026-12-03 (AI integration, later) — Aira speed, timing logs and honest fallback (D185–D187)
+
+- **Why**: Aira felt slow, and "Which deals close this month?" ended in the
+  old "AI could not finish" fallback with an empty Open deals table.
+- **Measure (D185)**: one info-level `assistant request timing` log line per
+  request (`apps/api/src/modules/ai/assistant/timing.ts`): total, provider and
+  tool ms, provider calls, tool rounds and calls, retries, tokens (input,
+  output, thinking), failure class (timeout, quota 429, overloaded 503,
+  org_busy, rate_limited, bad_output, other) and HTTP status, plus per-call
+  and per-tool entries. No question, answer, arguments or record data.
+- **Speed (D185)**: assistant calls send `thinkingLevel: "minimal"` (Google's
+  docs: already the default for gemini-3.5-flash-lite and the 3.1 backup, so
+  a pin, not a speed-up; drafts and lead scores unchanged; a 400 naming
+  thinking drops it); one round's lookups run in parallel (cap 5 per round, 4
+  rounds, per-tool permission checks kept); one retry per question for a 503 or
+  a timeout within 5 × AI_TIMEOUT_MS, never a 429; prompt + tool schemas
+  26,189 → 25,106 characters (≈6,550 → ≈6,280 tokens per call).
+- **Fallback (D186)**: `fallbackReason` with wording from
+  `ASSISTANT_FALLBACK_LEAD` (shared), Try again under the latest fallback
+  (not after a limit), no zero-row tables or one-point charts, plain empty
+  answers ("No open deals are expected to close this month.").
+- **Files**: API `assistant/timing.ts` (new), `assistant.service.ts`,
+  `blocks.ts`, `tools.ts`, `prompt.ts`, `provider/gemini.ts`, `provider/fake.ts`,
+  `provider/types.ts`; shared `ai.ts`, `index.ts`; web
+  `components/ai/aira-assistant.tsx`, `aira-conversation.tsx`, `aira-blocks.tsx`,
+  `lib/assistant-presentation.ts`; README AI section; decisions D185–D187.
+- **Tests**: API new `tests/ai/assistant-speed.test.ts`,
+  `tests/ai/provider-thinking.test.ts`; updated `assistant.test.ts`,
+  `provider.test.ts`, `product-guide.test.ts` (the snapshot now covers every
+  rule up to the guide heading; it used to stop at rule 2) and its snapshot,
+  `tests/setup.ts` (retry pause 0 in tests). Web new
+  `tests/components/aira-fallback.test.tsx`; updated `aira-assistant.test.tsx`.
+- **Verification**: `pnpm typecheck` clean; `pnpm lint` 0 errors (the same 3
+  old warnings); **apps/api 1101/1101 (123 files)**, up from 1073. **apps/web**:
+  the first full run (while the API suite was running alongside) had 1
+  failure, a 5s timeout in `tests/components/lead-score-unscored.test.tsx`
+  (not touched by this work); output kept in the session scratchpad
+  (`web-full-run1.txt`). The file passed alone (14/14) and a second full run
+  passed **565/565 (51 files)**, up from 555.
+- Nothing committed or pushed; nothing run against staging; no `.env` read or
+  edited; no dependency added; the dev servers on 3000/4000 (not started by
+  this session) were left running.
+
+### 2026-12-03 (AI integration, cleanup) — AI usage tab, task card title, layout and state (D188–D192)
+
+- **AI usage moved (D188)**: removed from Settings → Organisation; now the
+  **AI usage** tab of Settings → Audit log (`?tab=ai-usage`; **Activity**
+  is the default tab and the existing list). Same `AiUsageCard` and
+  `GET /ai/usage`; each tab's query runs only on its tab; Staff are
+  redirected to /forbidden as before. The card shows a skeleton while
+  loading and one line on failure. Settings tile: "Who changed what, and
+  when. Also AI usage." README AI section, USER-GUIDE §13 and the product
+  guide updated (older log entries above that say "Settings → Organisation"
+  are history).
+- **Default task title (D189)**: `propose_task` `title` optional;
+  "Follow up with <lead/contact/company name or deal title>" when absent or
+  generic; clipped so it always fits 120 characters.
+- **Card state survives the panel (D190)**: `ChatTurn.taskCard` /
+  `ChatTurn.feedback`; created, cancelled, typed edits and the chosen thumb
+  render the same after close/reopen and page changes; New chat clears;
+  answers append to the current turns; double-click guard; duplicate check
+  through `GET /activities` (no idempotency key exists) with "A task like
+  this already exists, create another?".
+- **Layout (D191)**: date/time stack below 20rem of card width, 9rem time
+  column above; the CSS served by the running dev server was checked for
+  the `@container (min-width: 20rem)` rule.
+- **Files**: API `modules/ai/assistant/tools.ts` (`taskTitle`, optional
+  title), `product-guide.ts`; web `components/audit/audit-log-page-client.tsx`,
+  `components/settings/organization-settings-page-client.tsx`,
+  `components/settings/settings-page-client.tsx`,
+  `components/ai/ai-usage-card.tsx`, `aira-task-card.tsx` (controlled),
+  `aira-feedback.tsx` (controlled), `aira-conversation.tsx`,
+  `aira-assistant.tsx`, `lib/assistant-task.ts`,
+  `lib/assistant-presentation.ts`; README, USER-GUIDE, decisions D188–D192.
+- **Tests**: API `tests/ai/assistant-rich.test.ts` (+2: the title helper;
+  propose_task with no or a generic title for a lead, deal and company),
+  `tests/ai/product-guide.test.ts` (+1). Web
+  `tests/components/audit-log-page-client.test.tsx` (+6: default tab,
+  ?tab=ai-usage, unknown tab, URL writes, keyboard, Staff),
+  `settings-pages.test.tsx` (+2), `aira-rich.test.tsx` (+10: created,
+  in-flight, cancelled and typed edits persist; New chat clears; double
+  click; duplicate prompt; no prompt for old or other people's tasks; layout
+  classes; thumbs persist), `tests/lib/assistant-rich.test.ts` (+4),
+  `draft-message-with-ai.test.tsx` (usage card failure line).
+- **Verification**: `pnpm typecheck` clean; `pnpm lint` 0 errors (the same
+  3 old warnings); **apps/api 1104/1104 (123 files)**, up from 1101;
+  **apps/web 587/587 (51 files)**, up from 565. Both passed on the first
+  full run (run one after the other; outputs in the session scratchpad,
+  `api-full-run1.txt`, `web-full-run1.txt`).
+- **Still the user's**: the browser check (Audit log tabs, task card in both
+  themes and at phone width, close and reopen after Create task), review,
+  commit.
+- Nothing committed or pushed; nothing run against staging; no `.env` read
+  or edited; no dependency added; no migration.

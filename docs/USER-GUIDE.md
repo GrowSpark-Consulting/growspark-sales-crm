@@ -525,7 +525,10 @@ Menu → **Settings**. Staff see only **My profile**. Admins also see an
   deactivations, archives, conversions, deal outcomes, quotations,
   settings, imports, API keys) with **When**, **Actor**, **Action**,
   **Record**, **Details**. Filter by action, record type, person and date.
-  It shows field names, never passwords or keys.
+  It shows field names, never passwords or keys. A second tab, **AI usage**,
+  shows how many AI calls each feature made today and in the last 7 days,
+  how many failed or were blocked, the assistant's thumbs up and down, and
+  the limits. Only counts are kept, never what was asked or answered.
 
 ---
 
@@ -548,10 +551,29 @@ Menu → **Settings**. Staff see only **My profile**. Admins also see an
   says hello with two suggested questions; it never opens the panel by
   itself. Ask in plain words about your leads, deals, pipeline, revenue
   and tasks ("Which deals close this month?"), or how to use the app ("How do I convert a
-  lead?"). On a lead or deal page, "Tell me about this lead" summarises that
-  record. Aira is read-only: it never changes your data, and it shows only
-  what your role may see, with links to the records. Answers are
-  AI-generated, so check anything important. Every so often the floating
+  lead?"). Aira shows only what your role may see, with links to the
+  records. Answers are AI-generated, so check anything important.
+  - **Tables and charts.** Lists come with a small table (up to 10 rows; click
+    a name to open the record), and totals by stage, source or month can come
+    as a chart. **Show data** under a chart lists the exact figures.
+  - **Suggested questions.** Under the latest answer, two or three chips
+    suggest what to ask next; click one to ask it.
+  - **Catch me up.** On a lead or deal page, **Catch me up on this lead**
+    (or deal) gives the status or stage, the latest activities, open and
+    overdue tasks, the quotation status and a suggested next step.
+  - **Tasks.** Ask "add a follow-up task for tomorrow" (or "Monday at 3 pm",
+    in English, Hindi or Tamil). Aira prepares a card with the title, date,
+    time and the linked record. You can change any of them, then click
+    **Create task**; **Cancel** saves nothing. Nothing is saved until you
+    confirm, and Aira never changes anything else. If your role cannot create
+    tasks, Aira says so.
+  - **Rate an answer.** Hover an answer (on a phone the buttons always show)
+    and click thumbs up or down; after thumbs down you can pick a reason. Only
+    the rating is kept, never your question or the answer.
+  - **Speak instead of typing** (Chrome and Edge). Click the microphone,
+    pick EN, HI or TA next to it, and speak; your words appear in the box.
+    Click again or press **Esc** to stop, then press **Send**. Your browser
+    turns speech into text; Aira only gets the text you send. Every so often the floating
   button shows a soft ripple, so you can find it; it never does this while
   you are using it.
 - **Draft with Aira** (lead and deal pages, when AI is on). Click **Draft

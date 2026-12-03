@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AI_ASSISTANT_NAME } from "@growspark/shared";
 import { AiraAssistant } from "@/components/ai/aira-assistant";
 import { COPIED_MS } from "@/components/ai/aira-conversation";
-import { ASK_LABEL, WELCOME_SEEN_KEY } from "@/lib/assistant-presentation";
+import { ASK_LABEL, ASSISTANT_GREETING, WELCOME_SEEN_KEY } from "@/lib/assistant-presentation";
 import { WELCOME_DELAY_MS } from "@/components/ai/aira-launcher";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -297,7 +297,7 @@ describe("assistant: the mascot in every place (D153, D154)", () => {
     const working = within(dialog).getByTestId("aira-header-working");
     expect(working.textContent).toBe(`${AI_ASSISTANT_NAME} is working on it`);
     expect(working.querySelectorAll(".gs-aira-dot")).toHaveLength(3);
-    expect(within(dialog).getByText("Read-only assistant").className).toContain("sr-only");
+    expect(within(dialog).getByText("Insights, answers and tasks").className).toContain("sr-only");
 
     const thinking = within(dialog).getByTestId("aira-thinking-mark");
     expect(thinking.getAttribute("width")).toBe("32");
@@ -335,25 +335,26 @@ describe("assistant: starters by page (D150)", () => {
     expect(new Set(cards.map((card) => card.textContent)).size).toBe(4);
   });
 
-  it("on a lead page: 'Tell me about this lead', and the request carries only the record type and id", async () => {
+  it("on a lead page: 'Catch me up on this lead', and the request carries only the record type and id", async () => {
     nav.pathname = `/leads/${LEAD_ID}`;
     const calls = stubFetch();
     renderAssistant();
     const dialog = await openPanel();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Tell me about this lead" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Catch me up on this lead" }));
     await within(dialog).findByText("Sources: Deals");
     expect(assistantCalls(calls)[0]!.body).toEqual({
-      messages: [{ role: "user", content: "Tell me about this lead" }],
+      messages: [{ role: "user", content: "Catch me up on this lead" }],
       context: { recordType: "lead", recordId: LEAD_ID },
     });
   });
 
-  it("on a deal page: 'Tell me about this deal'; on /leads/import there is no record context", async () => {
+  it("on a deal page: 'Catch me up on this deal' and a task starter; on /leads/import there is no record context", async () => {
     nav.pathname = `/deals/${LEAD_ID}`;
     stubFetch();
     const { unmount } = renderAssistant();
     let dialog = await openPanel();
-    expect(within(dialog).getByRole("button", { name: "Tell me about this deal" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Catch me up on this deal" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Add a follow-up task for tomorrow" })).toBeTruthy();
     unmount();
 
     nav.pathname = "/leads/import";
@@ -367,12 +368,13 @@ describe("assistant: starters by page (D150)", () => {
 });
 
 describe("assistant panel", () => {
-  it("opens with a greeting by first name, the read-only line, both starter groups and the disclaimer; the input has focus", async () => {
+  it("opens with a greeting by first name, the subtitle, the introduction, both starter groups and the disclaimer; the input has focus", async () => {
     stubFetch();
     renderAssistant();
     const dialog = await openPanel();
     expect(within(dialog).getByRole("heading", { name: `Hi Priya, I'm ${AI_ASSISTANT_NAME}` })).toBeTruthy();
-    expect(within(dialog).getByText("Read-only assistant")).toBeTruthy();
+    expect(within(dialog).getByText("Insights, answers and tasks")).toBeTruthy();
+    expect(within(dialog).getByText(ASSISTANT_GREETING)).toBeTruthy();
     expect(within(dialog).queryByTestId("aira-header-working")).toBeNull();
     expect(within(dialog).getByText("AI-generated, please review.")).toBeTruthy();
     const howTo = within(within(dialog).getByRole("list", { name: "Suggested questions: How to use the CRM" })).getAllByRole("button");
@@ -534,12 +536,12 @@ describe("assistant panel", () => {
     expect(within(dialog).queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
-  it("marks an answer our server wrote from the tool results", async () => {
-    stubFetch({ replies: [() => Promise.resolve(jsonResponse(200, { data: { ...ANSWER.data, fallback: true } }))] });
+  it("an answer our server wrote from the tool results offers Try again (D186)", async () => {
+    stubFetch({ replies: [() => Promise.resolve(jsonResponse(200, { data: { ...ANSWER.data, fallback: true, fallbackReason: "busy" } }))] });
     renderAssistant();
     const dialog = await openPanel();
     fireEvent.click(within(dialog).getByRole("button", { name: "Which deals close this month?" }));
-    expect(await within(dialog).findByText(/AI could not finish/)).toBeTruthy();
+    expect(await within(dialog).findByTestId("aira-try-again")).toBeTruthy();
   });
 
   it("closes with Esc and keeps the conversation for the next open; focus returns to the button that opened it", async () => {

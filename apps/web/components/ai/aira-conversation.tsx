@@ -18,6 +18,7 @@ import {
   ListTodo,
   PowerOff,
   RotateCcw,
+  Sparkles,
   Target,
   WifiOff,
   Wallet,
@@ -27,11 +28,17 @@ import { AI_ASSISTANT_NAME, isAiErrorCode, type AssistantLinkType } from "@grows
 import { ApiError } from "@/lib/api-client";
 import {
   RECORD_TYPE_LABELS,
+  TRY_AGAIN_ARIA_LABEL,
+  TRY_AGAIN_LABEL,
   WORKING_LABEL,
+  blockHasData,
+  canTryAgain,
   parseReply,
   recordHref,
   sourcesLabel,
+  splitFigures,
   type ChatTurn,
+  type FeedbackState,
   type InlineSpan,
   type Starter,
   type StarterIcon,
@@ -40,6 +47,10 @@ import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { aiErrorText } from "@/components/ai/ai-error-message";
 import { AiraMark, WorkingDots } from "@/components/ai/aira-mark";
+import { AssistantBlockView } from "@/components/ai/aira-blocks";
+import { AssistantTaskCard } from "@/components/ai/aira-task-card";
+import { AnswerFeedback } from "@/components/ai/aira-feedback";
+import type { TaskCardState } from "@/lib/assistant-task";
 
 /**
  * The pieces of the assistant's conversation (D151): the starter cards, the
@@ -111,16 +122,33 @@ export function StarterGroup({
   );
 }
 
+/** Amounts, percentages and large numbers in tabular figures, a little heavier (D183). */
+function Figures({ text }: { text: string }) {
+  return (
+    <>
+      {splitFigures(text).map((run, index) =>
+        run.figure ? (
+          <span key={index} className="font-semibold whitespace-nowrap tabular-nums">
+            {run.text}
+          </span>
+        ) : (
+          <Fragment key={index}>{run.text}</Fragment>
+        ),
+      )}
+    </>
+  );
+}
+
 function Spans({ spans }: { spans: InlineSpan[] }) {
   return (
     <>
       {spans.map((span, index) =>
         span.strong ? (
           <strong key={index} className="font-semibold">
-            {span.text}
+            <Figures text={span.text} />
           </strong>
         ) : (
-          <Fragment key={index}>{span.text}</Fragment>
+          <Figures key={index} text={span.text} />
         ),
       )}
     </>
@@ -207,19 +235,72 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-export function AssistantTurn({ turn, onNavigate }: { turn: ChatTurn; onNavigate: () => void }) {
+/** Suggested next questions under the latest answer (D178); a click asks one. */
+export function FollowUpChips({ questions, onAsk }: { questions: string[]; onAsk: (question: string) => void }) {
+  if (questions.length === 0) return null;
+  return (
+    <ul aria-label="Suggested follow-up questions" className="flex max-w-full flex-wrap gap-1.5" data-testid="aira-follow-ups">
+      {questions.map((question) => (
+        <li key={question} className="min-w-0 max-w-full">
+          <button
+            type="button"
+            onClick={() => onAsk(question)}
+            className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-left text-xs text-ink hover:border-line-strong hover:bg-surface-hover"
+          >
+            <Sparkles className="size-3 shrink-0 text-ink-muted" aria-hidden="true" />
+            <span className="min-w-0 truncate">{question}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function AssistantTurn({
+  turn,
+  onNavigate,
+  onAsk,
+  showFollowUps,
+  onTryAgain,
+  onUpdate,
+  reducedMotion,
+}: {
+  turn: ChatTurn;
+  onNavigate: () => void;
+  /** Saves the card and thumbs state on this answer in the conversation (D190), so it survives closing the panel. */
+  onUpdate: (patch: { taskCard?: TaskCardState; feedback?: FeedbackState }) => void;
+  onAsk: (question: string) => void;
+  /** Set only for the latest answer while nothing is loading; shown under a fallback answer (D186). */
+  onTryAgain?: (() => void) | undefined;
+  /** Only under the latest answer, and never while a new answer loads or an error shows. */
+  showFollowUps: boolean;
+  reducedMotion: boolean;
+}) {
   const sources = sourcesLabel(turn.toolsUsed);
   return (
-    <li className="flex gap-2.5">
+    <li className="group flex gap-2.5">
       <span className="mt-1 text-ink">
         <AiraMark size={24} data-testid="aira-avatar-mark" />
       </span>
       <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
         <div className="max-w-full rounded-2xl rounded-tl-md border border-line bg-surface px-3.5 py-2.5 text-sm leading-relaxed break-words text-ink shadow-sm">
           <span className="sr-only">{AI_ASSISTANT_NAME} answered: </span>
-          {turn.fallback && <p className="mb-2 text-xs font-medium text-ink-muted">AI could not finish, so this is a summary of what was found.</p>}
           <ReplyText text={turn.content} />
         </div>
+        {onTryAgain && canTryAgain(turn) && (
+          <Button variant="outline" size="sm" onClick={onTryAgain} aria-label={TRY_AGAIN_ARIA_LABEL} data-testid="aira-try-again">
+            <RotateCcw className="size-(--icon-md)" aria-hidden="true" />
+            {TRY_AGAIN_LABEL}
+          </Button>
+        )}
+        {blockHasData(turn.block) && <AssistantBlockView block={turn.block} onNavigate={onNavigate} reducedMotion={reducedMotion} />}
+        {turn.action && <AssistantTaskCard
+            proposal={turn.action}
+            state={turn.taskCard}
+            onChange={(taskCard) => onUpdate({ taskCard })}
+            onNavigate={onNavigate}
+            reducedMotion={reducedMotion}
+          />}
         {turn.links && turn.links.length > 0 && (
           <ul aria-label="Records in this answer" className="flex max-w-full flex-wrap gap-1.5">
             {turn.links.map((link) => {
@@ -241,9 +322,18 @@ export function AssistantTurn({ turn, onNavigate }: { turn: ChatTurn; onNavigate
             })}
           </ul>
         )}
-        <div className="flex w-full items-center justify-between gap-2 text-xs text-ink-muted">
+        {showFollowUps && turn.followUps && <FollowUpChips questions={turn.followUps} onAsk={onAsk} />}
+        <div className="flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-ink-muted">
           <span className="min-w-0 truncate">{sources}</span>
-          <CopyButton text={turn.content} />
+          <div className="ml-auto flex items-center gap-1">
+            <AnswerFeedback
+              questionLength={turn.questionLength ?? 0}
+              toolsUsed={turn.toolsUsed ?? []}
+              state={turn.feedback}
+              onChange={(feedback) => onUpdate({ feedback })}
+            />
+            <CopyButton text={turn.content} />
+          </div>
         </div>
       </div>
     </li>

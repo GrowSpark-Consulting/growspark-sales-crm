@@ -10,6 +10,7 @@ const APPLICATION_TABLES = [
   'activities',
   'ai_usage_logs',
   'api_keys',
+  'assistant_feedback',
   'audit_events',
   'companies',
   'contacts',

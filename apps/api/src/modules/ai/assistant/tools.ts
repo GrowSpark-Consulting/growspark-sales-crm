@@ -5,13 +5,21 @@ import {
   listActivitiesQuerySchema,
   listDealsQuerySchema,
   listLeadsQuerySchema,
+  redactContactDetails,
+  ASSISTANT_TASK_TITLE_MAX,
+  type AssistantBlock,
+  type AssistantContext,
   type AssistantLink,
+  type AssistantTaskProposal,
   type AssistantLinkType,
   type AssistantToolName,
   type Permission,
 } from '@growspark/shared';
 import { prisma } from '../../../db/prisma.js';
+import { ApiError } from '../../../middleware/error-handler.js';
 import { scoped } from '../../../lib/scoped.js';
+import { orgDateTimeToUtc } from '../../../lib/org-time.js';
+import { effectiveQuotationStatus } from '../../quotations/quotations.service.js';
 import type { RequestContext } from '../../../lib/context.js';
 import { searchRecordType } from '../../search/search.service.js';
 import { getLead, listLeads } from '../../leads/leads.service.js';
@@ -43,18 +51,25 @@ import {
   periodKeys,
   periodSchema,
   plain,
+  resolveDueDay,
+  resolveDueTime,
   resolveRange,
   todayKey,
   untrusted,
+  weekdayDate,
   type DayRange,
 } from './format.js';
+import { chartBlock, monthLabel, shortDate, shortDateTime, statusWord, tableBlock } from './blocks.js';
 
 /**
- * The assistant's eight read-only tools (AI Day 3, D111, D135, D136). The
- * model only ever names a tool and its arguments; our code validates the
- * arguments with Zod, checks the tool's own permission (services filter by
- * organisation only), calls the existing services, and returns a trimmed,
- * capped result. Never email, phone, requirement text or notes (D135).
+ * The assistant's nine tools (AI Day 3, D111, D135, D136; D178, D179). None of
+ * them writes anything: eight look data up, and propose_task only prepares a
+ * task that the person confirms on a card (the card, not the model, calls the
+ * normal activities API). The model only ever names a tool and its arguments;
+ * our code validates the arguments with Zod, checks the tool's own permission
+ * (services filter by organisation only), calls the existing services, and
+ * returns a trimmed, capped result. Never email, phone or requirement text
+ * (D135); activity notes only in a catch-up, with contact details removed (D181).
  */
 
 /** Rows per tool call, whatever the model asks for. */
@@ -65,6 +80,8 @@ export interface ToolContext {
   now: Date;
   timeZone: string;
   currency: string;
+  /** The lead or deal page the person is on, already verified (D150); the default record for propose_task. */
+  currentRecord?: { type: AssistantContext['recordType']; id: string };
 }
 
 export interface ToolOutput {
@@ -74,6 +91,10 @@ export interface ToolOutput {
   links: AssistantLink[];
   /** One plain line for the reply our code writes if the AI cannot finish. */
   summary: string;
+  /** Displays the model may choose to show (D178), built here from the same rows. */
+  blocks?: AssistantBlock[];
+  /** propose_task only: the task to confirm (D179). Nothing is saved. */
+  action?: AssistantTaskProposal;
 }
 
 export interface AssistantTool {
@@ -84,6 +105,8 @@ export interface AssistantTool {
   args: ZodType<Record<string, unknown>>;
   /** The permission(s) this call needs, given its (validated) arguments. */
   allowed: (ctx: RequestContext, args: Record<string, unknown>) => boolean;
+  /** What the model is told when `allowed` is false; the default is "You don't have access to this data." */
+  deniedMessage?: string;
   run: (tc: ToolContext, args: Record<string, unknown>) => Promise<ToolOutput>;
 }
 
@@ -93,6 +116,7 @@ function defineTool<S extends ZodType<Record<string, unknown>>>(tool: {
   parameters: AssistantTool['parameters'];
   args: S;
   allowed: (ctx: RequestContext, args: z.infer<S>) => boolean;
+  deniedMessage?: string;
   run: (tc: ToolContext, args: z.infer<S>) => Promise<ToolOutput>;
 }): AssistantTool {
   return tool as unknown as AssistantTool;
@@ -106,12 +130,12 @@ const ownerSchema = looseEnum(['me', 'anyone']);
 const ownerParam = (fallback: 'me' | 'anyone') => ({
   type: 'string',
   enum: ['me', 'anyone'],
-  description: `"me" for the signed-in user's own records, "anyone" for everyone's. Default "${fallback}".`,
+  description: `Default "${fallback}".`,
 });
 const periodParam = (what: string) => ({
   type: 'string',
   enum: [...PERIODS],
-  description: `A named period for ${what}, in the organisation's time zone. Weeks start Monday; quarters are calendar quarters.`,
+  description: `Named period for ${what}.`,
 });
 const dateParam = (what: string) => ({ type: 'string', description: `${what} as YYYY-MM-DD (inclusive). Overrides "period".` });
 
@@ -151,6 +175,13 @@ function listData(rows: Record<string, unknown>[], total: number, noun: Noun, ex
 
 function fullName(first: string, last: string | null | undefined): string {
   return plain([first, last].filter(Boolean).join(' '), 80) ?? 'Unnamed';
+}
+
+/** "this_month" -> "this month", "next_30_days" -> "in the next 30 days" (for plain empty answers, D186). */
+export function periodWords(period: string): string {
+  const days = /^(last|next)_(\d+)_days$/.exec(period);
+  if (days) return `in the ${days[1]} ${days[2]} days`;
+  return period.replace(/_/g, ' ');
 }
 
 function labelList(links: AssistantLink[], total: number): string {
@@ -241,9 +272,9 @@ const searchArgs = z.object({
 const searchRecords = defineTool({
   name: 'search_records',
   description:
-    'Count, list or find leads, contacts, companies, deals and quotations (active records, not archived). Always returns the exact total per type with ready-made wording. ' +
-    'With no query: the most recently updated records ("list our companies", "how many contacts do we have"). With a query: records whose name, company name or quotation number match. ' +
-    'Give "type" to list one kind and "offset" to page through it (10 per call). Use it to find a record\'s id before calling get_record.',
+    'Count, list or find active leads, contacts, companies, deals and quotations, with the exact total per type. ' +
+    'No query: the most recently updated records. With a query: records whose name, company name or quotation number match. ' +
+    '"type" lists one kind; "offset" pages through it (10 per call). Use it to find a record\'s id for get_record.',
   parameters: {
     type: 'object',
     properties: {
@@ -373,10 +404,32 @@ const listLeadsTool = defineTool({
       created: orgDateTime(lead.createdAt, timeZone)?.slice(0, 10) ?? null,
     }));
     const links = rows.map((row) => ({ type: 'lead' as const, id: row.id, label: row.label }));
+    const priorityCell = (row: (typeof rows)[number]) =>
+      [statusWord(row.priority), row.score !== null ? String(row.score) : null].filter(Boolean).join(' · ') || null;
     return {
       data: listData(rows, result.meta.total, ['lead', 'leads'], range ? { created_between: [range.fromKey, range.toKey] } : {}),
       links,
-      summary: `Leads (${result.meta.total}): ${labelList(links, result.meta.total)}.`,
+      summary:
+        result.meta.total === 0
+          ? `No ${args.owner === 'me' ? 'leads of yours' : 'leads'} match what was asked.`
+          : `Leads (${result.meta.total}): ${labelList(links, result.meta.total)}.`,
+      blocks: [
+        tableBlock({
+          title: 'Leads',
+          columns: [
+            { key: 'lead', label: 'Lead' },
+            { key: 'company', label: 'Company' },
+            { key: 'status', label: 'Status' },
+            { key: 'priority', label: 'Priority', align: 'end' },
+          ],
+          rows: rows.map((row, index) => ({
+            cells: { lead: row.label, company: row.company, status: statusWord(row.status), priority: priorityCell(row) },
+            link: links[index]!,
+          })),
+          total: result.meta.total,
+          noun: ['lead', 'leads'],
+        }),
+      ],
     };
   },
 });
@@ -420,7 +473,28 @@ const leadStats = defineTool({
         converted: row.converted,
         conversion_rate: `${row.conversionRate}%`,
       }));
+      const sourceChart = chartBlock({
+        chart: 'bar',
+        title: `Leads by source, ${shortDate(range.fromKey)} to ${shortDate(range.toKey)}`,
+        valueLabel: 'Leads created',
+        categoryLabel: 'Source',
+        unit: 'count',
+        points: rows.map((row) => ({ label: row.source ?? 'No source', value: row.created, display: String(row.created) })),
+      });
+      const sourceTable = tableBlock({
+        title: `Lead sources, ${shortDate(range.fromKey)} to ${shortDate(range.toKey)}`,
+        columns: [
+          { key: 'source', label: 'Source' },
+          { key: 'created', label: 'Created', align: 'end' },
+          { key: 'converted', label: 'Converted', align: 'end' },
+          { key: 'rate', label: 'Rate', align: 'end' },
+        ],
+        rows: rows.map((row) => ({ cells: { source: row.source ?? 'No source', created: String(row.created), converted: String(row.converted), rate: row.conversion_rate } })),
+        total: stats.rows.length,
+        noun: ['source', 'sources'],
+      });
       return {
+        blocks: [...(sourceChart ? [sourceChart] : []), sourceTable],
         data: listData(rows, stats.rows.length, ['source', 'sources'], {
           count_text: `${countNoun(stats.totals.created, ['lead', 'leads'])} created from ${range.fromKey} to ${range.toKey}, ${stats.totals.converted} converted (${stats.totals.conversionRate}%).`,
           range: [range.fromKey, range.toKey],
@@ -437,7 +511,16 @@ const leadStats = defineTool({
       countLeads(ctx, range.from, range.to, ownerId),
       cohortConversionRate(ctx, range.from, range.to, ownerId),
     ]);
+    const statusChart = chartBlock({
+      chart: 'bar',
+      title: `Leads by status, ${shortDate(range.fromKey)} to ${shortDate(range.toKey)}`,
+      valueLabel: 'Leads',
+      categoryLabel: 'Status',
+      unit: 'count',
+      points: statuses.map((row) => ({ label: statusWord(row.status) ?? row.status, value: row.count, display: String(row.count) })),
+    });
     return {
+      ...(statusChart ? { blocks: [statusChart] } : {}),
       data: listData(statuses, statuses.length, ['status', 'statuses'], {
         count_text: `${countNoun(created, ['lead', 'leads'])} created from ${range.fromKey} to ${range.toKey}; conversion rate ${rate}%.`,
         range: [range.fromKey, range.toKey],
@@ -481,8 +564,9 @@ const listDealsTool = defineTool({
   args: listDealsArgs,
   allowed: (ctx) => can(ctx, PERMISSIONS.DEALS_READ),
   run: async ({ ctx, now, timeZone, currency }, args) => {
-    let stageId: string | undefined;
-    if (args.stage) stageId = matchByName(await listPipelineStages(ctx), args.stage, 'stage').id;
+    let stage: { id: string; name: string } | undefined;
+    if (args.stage) stage = matchByName(await listPipelineStages(ctx), args.stage, 'stage');
+    const stageId = stage?.id;
     let window: { fromKey: string; toKey: string } | null = null;
     if (args.close_from || args.close_to) {
       const fromKey = args.close_from ?? args.close_to!;
@@ -519,14 +603,52 @@ const listDealsTool = defineTool({
       owner: plain(deal.ownerName, 60),
     }));
     const links = rows.map((row) => ({ type: 'deal' as const, id: row.id, label: row.label }));
+    // Nothing found: one plain sentence that already answers the question (D186).
+    let none: string | null = null;
+    if (result.total === 0) {
+      const when = window
+        ? args.close_from || args.close_to
+          ? window.fromKey === window.toKey
+            ? `on ${shortDate(window.fromKey)}`
+            : `between ${shortDate(window.fromKey)} and ${shortDate(window.toKey)}`
+          : args.closing_within_days
+            ? `in the next ${args.closing_within_days} days`
+            : periodWords(args.close_period!)
+        : null;
+      const subject = `No ${args.status} deals${args.owner === 'me' ? ' of yours' : ''}${stage ? ` in ${plain(stage.name, 40)}` : ''}`;
+      none = !when
+        ? `${subject}${args.status === 'open' ? ' right now' : ''}.`
+        : args.status === 'open' && window!.toKey >= todayKey(now, timeZone)
+          ? `${subject} are expected to close ${when}.`
+          : `${subject} with an expected close date ${when}.`;
+    }
     return {
+      blocks: [
+        tableBlock({
+          title: args.status === 'open' ? 'Open deals' : args.status === 'won' ? 'Won deals' : 'Lost deals',
+          columns: [
+            { key: 'deal', label: 'Deal' },
+            { key: 'stage', label: 'Stage' },
+            { key: 'value', label: 'Value', align: 'end' },
+            { key: 'close', label: 'Expected close', align: 'end' },
+          ],
+          rows: rows.map((row, index) => ({
+            cells: { deal: row.label, stage: row.stage, value: row.value, close: shortDate(row.expected_close) },
+            link: links[index]!,
+          })),
+          total: result.total,
+          noun: ['deal', 'deals'],
+        }),
+      ],
       data: listData(rows, result.total, ['deal', 'deals'], {
-        count_text: `${countText(result.total, rows.length, ['deal', 'deals'], 'match')} Total value of all ${countNoun(result.total, ['matching deal', 'matching deals'])}: ${money(result.totalValue, currency)}.`,
+        count_text:
+          none ??
+          `${countText(result.total, rows.length, ['deal', 'deals'], 'match')} Total value of all ${countNoun(result.total, ['matching deal', 'matching deals'])}: ${money(result.totalValue, currency)}.`,
         total_value: money(result.totalValue, currency),
         ...(window ? { expected_close_between: [window.fromKey, window.toKey] } : {}),
       }),
       links,
-      summary: `Deals (${result.total}, ${money(result.totalValue, currency)}): ${labelList(links, result.total)}.`,
+      summary: none ?? `Deals (${result.total}, ${money(result.totalValue, currency)}): ${labelList(links, result.total)}.`,
     };
   },
 });
@@ -557,7 +679,29 @@ const pipelineSummary = defineTool({
       value: money(summary.open.totalValue, currency),
       weighted_value: money(summary.open.weightedValue, currency),
     };
+    const pipelineChart = chartBlock({
+      chart: 'bar',
+      title: 'Open pipeline value by stage',
+      valueLabel: 'Value',
+      categoryLabel: 'Stage',
+      unit: 'money',
+      points: summary.stages
+        .filter((stage) => stage.type === 'OPEN')
+        .map((stage, index) => ({ label: stages[index]!.stage ?? 'Stage', value: stage.totalValue, display: stages[index]!.value })),
+    });
+    const pipelineTable = tableBlock({
+      title: 'Open pipeline by stage',
+      columns: [
+        { key: 'stage', label: 'Stage' },
+        { key: 'deals', label: 'Deals', align: 'end' },
+        { key: 'value', label: 'Value', align: 'end' },
+        { key: 'weighted', label: 'Weighted', align: 'end' },
+      ],
+      rows: stages.map((stage) => ({ cells: { stage: stage.stage, deals: String(stage.deals), value: stage.value, weighted: stage.weighted_value } })),
+      noun: ['stage', 'stages'],
+    });
     return {
+      blocks: [...(pipelineChart ? [pipelineChart] : []), pipelineTable],
       data: {
         count_text: `${countNoun(open.deals, ['open deal', 'open deals'])} worth ${open.value} (weighted ${open.weighted_value}).`,
         stages,
@@ -600,19 +744,39 @@ const revenueSummary = defineTool({
     const clipped = range.fromKey < earliest;
     if (clipped) range = dayRange(earliest, range.toKey, timeZone);
     const ownerId = args.owner === 'me' ? ctx.userId : undefined;
-    const [total, counts, byMonth] = await Promise.all([
+    const [total, counts, monthly] = await Promise.all([
       wonRevenue(ctx, range.from, range.to, ownerId),
       closedDealCounts(ctx, range.from, range.to, ownerId),
       wonRevenueByMonth(ctx, range.from, range.to, timeZone, ownerId),
     ]);
+    const byMonth = monthly.months.map((month) => ({ month: month.month, won_revenue: money(month.value, currency) }));
+    const revenueChart = chartBlock({
+      chart: 'line',
+      title: `Won revenue by month, ${monthLabel(range.fromKey.slice(0, 7))} to ${monthLabel(range.toKey.slice(0, 7))}`,
+      valueLabel: 'Won revenue',
+      categoryLabel: 'Month',
+      unit: 'money',
+      points: monthly.months.map((month, index) => ({ label: monthLabel(month.month), value: month.value, display: byMonth[index]!.won_revenue })),
+    });
+    const revenueTable = tableBlock({
+      title: 'Won revenue by month',
+      columns: [
+        { key: 'month', label: 'Month' },
+        { key: 'revenue', label: 'Won revenue', align: 'end' },
+      ],
+      rows: byMonth.slice(-10).map((month) => ({ cells: { month: monthLabel(month.month), revenue: month.won_revenue } })),
+      total: byMonth.length,
+      noun: ['month', 'months'],
+    });
     return {
+      blocks: [...(revenueChart ? [revenueChart] : []), ...(byMonth.length > 1 ? [revenueTable] : [])],
       data: {
         count_text: `${money(total, currency)} won from ${countNoun(counts.won, ['deal', 'deals'])} between ${range.fromKey} and ${range.toKey}; ${counts.lost} lost.`,
         range: [range.fromKey, range.toKey],
         won_revenue: money(total, currency),
         deals_won: counts.won,
         deals_lost: counts.lost,
-        by_month: byMonth.months.map((month) => ({ month: month.month, won_revenue: money(month.value, currency) })),
+        by_month: byMonth,
         ...(clipped ? { truncated: true, note: `Only the last ${WON_REVENUE_MAX_MONTHS} months are included. Say so in the answer.` } : {}),
       },
       links: [],
@@ -675,6 +839,7 @@ const listTasksTool = defineTool({
     }
     const [labels, assignees] = await Promise.all([recordLabels(ctx, ids), userNames(ctx, items.map((item) => item.assigneeId))]);
     const links: AssistantLink[] = [];
+    const display: { task: string; due: string | null; related: string | null; link: AssistantLink | null }[] = [];
     const rows = items.map((item) => {
       const linked: { type: Exclude<AssistantLinkType, 'quotation'>; id: string } | null = item.leadId
         ? { type: 'lead', id: item.leadId }
@@ -686,13 +851,18 @@ const listTasksTool = defineTool({
               ? { type: 'company', id: item.companyId }
               : null;
       const recordLabel = linked ? labels.get(`${linked.type}:${linked.id}`) : undefined;
-      if (linked && recordLabel && can(ctx, READ_PERMISSION[linked.type])) {
-        if (!links.some((link) => link.type === linked.type && link.id === linked.id)) links.push({ ...linked, label: recordLabel });
-      }
+      const readable = linked && recordLabel && can(ctx, READ_PERMISSION[linked.type]) ? { ...linked, label: recordLabel } : null;
+      if (readable && !links.some((link) => link.type === readable.type && link.id === readable.id)) links.push(readable);
+      display.push({
+        task: plain(redactContactDetails(item.subject).text, 80) ?? 'Untitled',
+        due: shortDateTime(orgDateTime(item.dueAt, timeZone)),
+        related: linked && recordLabel ? `${TYPE_LABEL[linked.type]}: ${recordLabel}` : null,
+        link: readable,
+      });
       return {
         type: 'task',
         kind: item.type.toLowerCase(),
-        title: untrusted(item.subject, 80),
+        title: activityText(item.subject, 80),
         due: orgDateTime(item.dueAt, timeZone),
         priority: item.priority,
         assignee: item.assigneeId ? (assignees.get(item.assigneeId) ?? null) : null,
@@ -706,7 +876,27 @@ const listTasksTool = defineTool({
         assignee: args.assignee,
       }),
       links,
-      summary: `${args.when === 'overdue' ? 'Overdue' : args.when === 'today' ? 'Due today' : 'Upcoming'} tasks: ${result.meta.total}.`,
+      summary:
+        result.meta.total === 0
+          ? args.when === 'overdue'
+            ? `${args.assignee === 'me' ? 'You have no' : 'There are no'} overdue tasks.`
+            : args.when === 'today'
+              ? `${args.assignee === 'me' ? 'You have nothing' : 'Nothing is'} due today.`
+              : `${args.assignee === 'me' ? 'You have no' : 'There are no'} tasks due in the next ${args.days} days.`
+          : `${args.when === 'overdue' ? 'Overdue' : args.when === 'today' ? 'Due today' : 'Upcoming'} tasks: ${result.meta.total}.`,
+      blocks: [
+        tableBlock({
+          title: args.when === 'overdue' ? 'Overdue tasks' : args.when === 'today' ? 'Due today' : 'Upcoming tasks',
+          columns: [
+            { key: 'task', label: 'Task' },
+            { key: 'due', label: 'Due' },
+            { key: 'related', label: 'Related to' },
+          ],
+          rows: display.map((row) => ({ cells: { task: row.task, due: row.due, related: row.related }, link: row.link })),
+          total: result.meta.total,
+          noun: ['task', 'tasks'],
+        }),
+      ],
     };
   },
 });
@@ -716,39 +906,94 @@ const listTasksTool = defineTool({
 const getRecordArgs = z.object({
   type: looseEnum(['lead', 'deal', 'contact', 'company']),
   id: z.uuid(),
+  detail: looseEnum(['summary', 'catch_up']).default('summary'),
 });
 
 type RecordType = 'lead' | 'deal' | 'contact' | 'company';
 
-async function activitySummary(tc: ToolContext, type: RecordType, id: string): Promise<Record<string, unknown>> {
+/** Staff- or customer-written activity text: contact details removed, clipped, wrapped as data (D135, D181). */
+function activityText(text: string | null | undefined, max: number): string | null {
+  return text ? untrusted(redactContactDetails(text).text, max) : null;
+}
+
+/** Catch-up (D181): a few more recent activities than the summary, each with the start of its note. */
+export const CATCH_UP_ACTIVITY_LIMIT = 6;
+export const CATCH_UP_NOTE_MAX = 160;
+
+async function activitySummary(tc: ToolContext, type: RecordType, id: string, catchUp: boolean): Promise<Record<string, unknown>> {
   if (!can(tc.ctx, PERMISSIONS.ACTIVITIES_READ)) return { activities: 'Not shown: no access to activities.' };
   const link = { [`${type}Id`]: id };
-  const [recent, open] = await Promise.all([
-    listActivities(tc.ctx, listActivitiesQuerySchema.parse({ page: 1, pageSize: 5, sort: 'createdAt:desc', ...link }), tc.now),
+  const [recent, open, overdue] = await Promise.all([
+    listActivities(tc.ctx, listActivitiesQuerySchema.parse({ page: 1, pageSize: catchUp ? CATCH_UP_ACTIVITY_LIMIT : 5, sort: 'createdAt:desc', ...link }), tc.now),
     listActivities(tc.ctx, listActivitiesQuerySchema.parse({ page: 1, pageSize: 5, sort: 'dueAt:asc', status: 'OPEN', ...link }), tc.now),
+    catchUp
+      ? listActivities(tc.ctx, listActivitiesQuerySchema.parse({ page: 1, pageSize: 1, status: 'OPEN', overdue: 'true', ...link }), tc.now)
+      : Promise.resolve(null),
   ]);
-  return {
+  const todayStart = todayKey(tc.now, tc.timeZone);
+  const summary: Record<string, unknown> = {
     last_activities: recent.data.map((item) => ({
       kind: item.type.toLowerCase(),
-      title: untrusted(item.subject, 80),
+      title: activityText(item.subject, 80),
       status: item.status,
       date: orgDateTime(item.completedAt ?? item.createdAt, tc.timeZone),
+      ...(catchUp && item.description ? { note: activityText(item.description, CATCH_UP_NOTE_MAX) } : {}),
     })),
     open_tasks: open.data
       .filter((item) => item.type !== 'NOTE')
-      .map((item) => ({ kind: item.type.toLowerCase(), title: untrusted(item.subject, 80), due: orgDateTime(item.dueAt, tc.timeZone) })),
+      .map((item) => {
+        const due = orgDateTime(item.dueAt, tc.timeZone);
+        return {
+          kind: item.type.toLowerCase(),
+          title: activityText(item.subject, 80),
+          due,
+          ...(catchUp ? { overdue: due !== null && due.slice(0, 10) < todayStart } : {}),
+        };
+      }),
+  };
+  if (catchUp) {
+    const lastContact = await prisma.activity.findFirst({
+      where: { ...scoped(tc.ctx), ...link, type: { in: ['CALL', 'MEETING'] }, status: 'DONE' },
+      orderBy: [{ completedAt: 'desc' }, { createdAt: 'desc' }],
+      select: { type: true, completedAt: true, createdAt: true },
+    });
+    summary.open_task_count = open.meta.total;
+    summary.overdue_task_count = overdue?.meta.total ?? 0;
+    summary.last_contact = lastContact
+      ? `${lastContact.type.toLowerCase()} on ${orgDateTime(lastContact.completedAt ?? lastContact.createdAt, tc.timeZone)?.slice(0, 10)}`
+      : 'no completed call or meeting yet';
+  }
+  return summary;
+}
+
+/** A deal's latest quotation, for a catch-up (D181): number, status as the CRM shows it, validity and total. */
+async function latestQuotation(tc: ToolContext, dealId: string): Promise<unknown> {
+  if (!can(tc.ctx, PERMISSIONS.QUOTATIONS_READ)) return 'Not shown: no access to quotations.';
+  const latest = await prisma.quotation.findFirst({
+    where: { ...scoped(tc.ctx), dealId, archivedAt: null },
+    orderBy: { createdAt: 'desc' },
+    select: { number: true, status: true, validUntil: true, total: true, currency: true },
+  });
+  if (!latest) return 'none';
+  return {
+    number: plain(latest.number, 30),
+    status: effectiveQuotationStatus(latest.status, latest.validUntil, todayKey(tc.now, tc.timeZone)),
+    valid_until: latest.validUntil.toISOString().slice(0, 10),
+    total: money(latest.total.toFixed(2), latest.currency),
   };
 }
 
 const getRecord = defineTool({
   name: 'get_record',
   description:
-    'Summary of one lead, deal, contact or company by id (ids come from other tools): key fields, the last 5 activities and open tasks. Never contact details or notes.',
+    'Summary of one lead, deal, contact or company by id (ids come from other tools): key fields, the last 5 activities and open tasks. ' +
+    'With detail "catch_up" (for "catch me up", "what is happening with this deal"): more recent activities with the start of their notes, which open tasks are overdue, the last call or meeting, and a deal\'s latest quotation. Never contact details.',
   parameters: {
     type: 'object',
     properties: {
       type: { type: 'string', enum: ['lead', 'deal', 'contact', 'company'] },
       id: { type: 'string', description: 'The record id from a previous tool result.' },
+      detail: { type: 'string', enum: ['summary', 'catch_up'], description: 'Default summary.' },
     },
     required: ['type', 'id'],
   },
@@ -800,6 +1045,7 @@ const getRecord = defineTool({
         lost_reason: plain(deal.lostReason, 60),
         created: date(deal.createdAt),
         archived: deal.archivedAt !== null,
+        ...(args.detail === 'catch_up' ? { latest_quotation: await latestQuotation(tc, deal.id) } : {}),
       };
     } else if (args.type === 'contact') {
       const contact = await getContact(ctx, args.id);
@@ -842,9 +1088,115 @@ const getRecord = defineTool({
       };
     }
     return {
-      data: { type: args.type, id: args.id, ...fields, ...(await activitySummary(tc, args.type, args.id)) },
+      data: { type: args.type, id: args.id, ...fields, ...(await activitySummary(tc, args.type, args.id, args.detail === 'catch_up')) },
       links: [{ type: args.type, id: args.id, label }],
       summary: `${TYPE_LABEL[args.type]}: ${label}.`,
+    };
+  },
+});
+
+// --- 9. propose_task (D179): prepares a task, writes nothing -------------------------------
+
+const TASK_RECORD_TYPES = ['lead', 'deal', 'contact', 'company'] as const;
+
+const proposeTaskArgs = z.object({
+  title: z.string().trim().max(300).optional(),
+  due: z.string().trim().min(1).max(40).default('tomorrow'),
+  time: z.string().trim().max(10).optional(),
+  record_type: looseEnum(TASK_RECORD_TYPES).optional(),
+  record_id: z.uuid().optional(),
+});
+
+const pad2 = (value: number) => String(value).padStart(2, '0');
+
+/** Titles that say nothing beyond "a follow-up": the card names the record instead (D189). */
+const GENERIC_TASK_TITLE = /^(?:a\s+)?(?:follow[\s-]?up|reminder|task)(?:\s+(?:task|reminder))?$/i;
+
+/**
+ * The card's title (D189): the person's own words when they gave some,
+ * otherwise "Follow up with <record name>" (the lead, contact or company name,
+ * the deal's title). One character is kept for plain()'s "…", so the result
+ * always fits ASSISTANT_TASK_TITLE_MAX.
+ */
+export function taskTitle(given: string | undefined, recordLabel: string): string {
+  const max = ASSISTANT_TASK_TITLE_MAX - 1;
+  const own = plain(given, max);
+  if (own && !GENERIC_TASK_TITLE.test(own.replace(/[.!]+$/, ''))) return own;
+  return plain(`Follow up with ${recordLabel}`, max) ?? 'Follow up';
+}
+
+const proposeTask = defineTool({
+  name: 'propose_task',
+  description:
+    'Prepare a task for the person to confirm on a card; it saves nothing. Assigned to them and linked to a lead, deal, contact or company: ' +
+    'leave record_type and record_id out for the record on their current page; for a named record, find its id with search_records first.',
+  parameters: {
+    type: 'object',
+    properties: {
+      title: {
+        type: 'string',
+        description: 'Short title, only when the person said what the task is about, e.g. "Send the revised proposal". Leave out for a plain follow-up.',
+      },
+      due: {
+        type: 'string',
+        description:
+          'When it is due: today, tomorrow, day_after_tomorrow, a weekday (monday...sunday = the next one), next_monday...next_sunday (that day next week), next_week, in_3_days, in_2_weeks, or YYYY-MM-DD. Default tomorrow.',
+      },
+      time: { type: 'string', description: 'Optional time as HH:MM (24-hour). Default 10:00.' },
+      record_type: { type: 'string', enum: [...TASK_RECORD_TYPES] },
+      record_id: { type: 'string', description: 'The record id from a tool result. Leave out for the current page.' },
+    },
+  },
+  args: proposeTaskArgs,
+  allowed: (ctx) => can(ctx, PERMISSIONS.ACTIVITIES_WRITE),
+  deniedMessage: "This person's role cannot create tasks, so no task was prepared. Tell them kindly and suggest asking an admin.",
+  run: async ({ ctx, now, timeZone, currentRecord }, args) => {
+    if (Boolean(args.record_type) !== Boolean(args.record_id)) {
+      throw new ToolArgumentError('Give both record_type and record_id, or neither (for the current page).');
+    }
+    const target = args.record_type && args.record_id ? { type: args.record_type, id: args.record_id } : currentRecord;
+    if (!target) {
+      throw new ToolArgumentError(
+        'A task must be linked to a lead, deal, contact or company. Ask the person which record, or find it with search_records and pass its id.',
+      );
+    }
+    if (!can(ctx, READ_PERMISSION[target.type])) throw new ApiError(403, 'FORBIDDEN', 'No access to that record type.');
+    const labels = await recordLabels(ctx, {
+      lead: target.type === 'lead' ? [target.id] : [],
+      deal: target.type === 'deal' ? [target.id] : [],
+      contact: target.type === 'contact' ? [target.id] : [],
+      company: target.type === 'company' ? [target.id] : [],
+    });
+    const label = labels.get(`${target.type}:${target.id}`);
+    if (!label) throw new ApiError(404, 'NOT_FOUND', 'Record not found');
+
+    const date = resolveDueDay(args.due, now, timeZone);
+    const { hour, minute } = resolveDueTime(args.time);
+    const dueAt = orgDateTimeToUtc(date, hour, minute, timeZone);
+    if (dueAt.getTime() < now.getTime()) {
+      throw new ToolArgumentError('That time has already passed today. Suggest a later time or tomorrow.');
+    }
+    const time = `${pad2(hour)}:${pad2(minute)}`;
+    const title = taskTitle(args.title, label);
+    const action: AssistantTaskProposal = {
+      kind: 'task',
+      title,
+      date,
+      time,
+      dueAt: dueAt.toISOString(),
+      timeZone,
+      record: { type: target.type, id: target.id, label },
+    };
+    return {
+      data: {
+        status: 'proposed',
+        saved: false,
+        task: { title, due: `${weekdayDate(date)} ${time}`, linked_to: `${TYPE_LABEL[target.type]}: ${label}`, assigned_to: 'the person asking' },
+        note: 'Nothing is saved yet. A card under your answer shows this task; the person can change the title and date, then click Create task. Say that in one short sentence. Never say the task was created or saved.',
+      },
+      links: [{ type: target.type, id: target.id, label }],
+      summary: `Prepared a task for you to confirm: "${title}", due ${weekdayDate(date)} ${time}.`,
+      action,
     };
   },
 });
@@ -858,6 +1210,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   revenueSummary,
   listTasksTool,
   getRecord,
+  proposeTask,
 ];
 
 export function findTool(name: string): AssistantTool | undefined {

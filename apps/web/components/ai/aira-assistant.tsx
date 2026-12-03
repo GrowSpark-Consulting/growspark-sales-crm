@@ -9,6 +9,7 @@ import { AI_ASSISTANT_NAME, ASSISTANT_QUESTION_MAX, type AssistantResponse } fro
 import { apiPost } from "@/lib/api-client";
 import {
   ASK_LABEL,
+  ASSISTANT_GREETING,
   ASSISTANT_SUBTITLE,
   WORKING_LABEL,
   HOW_TO_STARTERS,
@@ -20,6 +21,7 @@ import {
   recordContextFromPath,
   shortcutLabel,
   startersForPath,
+  updateTurn,
   type ChatTurn,
 } from "@/lib/assistant-presentation";
 import { useAiFeature } from "@/hooks/use-ai";
@@ -31,6 +33,7 @@ import { AiBadge } from "@/components/ai/ai-badge";
 import { AiraLauncher } from "@/components/ai/aira-launcher";
 import { AiraMark, WorkingDots } from "@/components/ai/aira-mark";
 import { AssistantTurn, ErrorCard, StarterGroup, ThinkingTurn, UserTurn } from "@/components/ai/aira-conversation";
+import { VoiceControls, useVoiceInput } from "@/components/ai/aira-voice";
 
 /** Show the character count once the question gets this long. */
 const COUNTER_FROM = ASSISTANT_QUESTION_MAX - 200;
@@ -53,13 +56,15 @@ function useIsMac(): boolean {
 }
 
 /**
- * The read-only CRM assistant (AI Day 3; D111, D139, D147-D151, D153-D157): the top-bar
+ * The CRM assistant (AI Day 3; D111, D139, D147-D151, D153-D157, D178-D183): the top-bar
  * button, the floating launcher, the Ctrl+J / Cmd+J shortcut and one
  * right-hand panel, all sharing one conversation. The conversation lives
- * only in this component (closing the panel keeps it; a page refresh or
- * "New chat" clears it); the server stores nothing but usage counts.
+ * only in this component (closing the panel keeps it, and with it each task
+ * card's and thumbs' state, D190; a page refresh or "New chat" clears it); the server stores nothing but usage counts.
  * Renders nothing unless AI is on, the assistant has shipped and the user
- * holds `ai:use`. Its name comes only from AI_ASSISTANT_NAME (D147).
+ * holds `ai:use`. Its name comes only from AI_ASSISTANT_NAME (D147). It
+ * never changes data itself: a task it prepares is saved only by the
+ * person's "Create task" click on the card (D179).
  */
 export function AiraAssistant() {
   const available = useAiFeature("assistant");
@@ -81,6 +86,7 @@ export function AiraAssistant() {
   const atBottomRef = useRef(true);
   /** Answers to a conversation that "New chat" cleared are dropped. */
   const conversation = useRef(0);
+  const voice = useVoiceInput({ draft, setDraft });
 
   // Ctrl+J (Cmd+J on a Mac) toggles the panel from anywhere except other text fields (D149).
   useEffect(() => {
@@ -99,7 +105,8 @@ export function AiraAssistant() {
   useEffect(() => {
     const list = listRef.current;
     if (list && atBottomRef.current) list.scrollTop = list.scrollHeight;
-  }, [turns, pending, error, open]);
+    // turns.length, not turns: a task card or thumbs change updates a turn and must not move the reader.
+  }, [turns.length, pending, error, open]);
 
   // The composer grows with its text, up to about five lines (CSS max-height), then scrolls.
   useLayoutEffect(() => {
@@ -145,7 +152,25 @@ export function AiraAssistant() {
       const body = { messages: buildRequestMessages(history), ...(recordContext ? { context: recordContext } : {}) };
       const { data } = await apiPost<AssistantResponse>("/api/v1/ai/assistant", body);
       if (id !== conversation.current) return;
-      setTurns([...history, { id: newId(), role: "assistant", content: data.reply, links: data.links, toolsUsed: data.toolsUsed, fallback: data.fallback }]);
+      const question = history[history.length - 1];
+      // Appended to the turns as they are now, not to `history`: a task card or thumbs changed
+      // while this answer loaded must not be undone by it (D190).
+      setTurns((current) => [
+        ...current,
+        {
+          id: newId(),
+          role: "assistant",
+          content: data.reply,
+          links: data.links,
+          toolsUsed: data.toolsUsed,
+          fallback: data.fallback,
+          fallbackReason: data.fallbackReason ?? null,
+          block: data.block ?? null,
+          followUps: data.followUps ?? [],
+          action: data.action ?? null,
+          questionLength: question?.role === "user" ? question.content.length : 0,
+        },
+      ]);
     } catch (err) {
       if (id !== conversation.current) return;
       setError(err);
@@ -160,10 +185,26 @@ export function AiraAssistant() {
   function ask(question: string) {
     const text = question.trim();
     if (!text || pending) return;
+    if (voice.listening) voice.stop();
     const history: ChatTurn[] = [...turns, { id: newId(), role: "user", content: text.slice(0, ASSISTANT_QUESTION_MAX) }];
     setBottom(true); // The person just asked: show them the answer.
     setTurns(history);
     setDraft("");
+    void send(history);
+  }
+
+  /**
+   * "Try again" under a fallback answer (D186): that answer is removed and the
+   * same conversation, ending with the same question, is sent again.
+   */
+  function tryAgain(turnId: string) {
+    if (pending) return;
+    const index = turns.findIndex((turn) => turn.id === turnId);
+    if (index !== turns.length - 1 || turns[index]!.role !== "assistant") return;
+    const history = turns.slice(0, index);
+    if (history.length === 0 || history[history.length - 1]!.role !== "user") return;
+    setBottom(true);
+    setTurns(history);
     void send(history);
   }
 
@@ -174,6 +215,7 @@ export function AiraAssistant() {
   }
 
   function newChat() {
+    if (voice.listening) voice.stop();
     conversation.current += 1;
     setTurns([]);
     setDraft("");
@@ -237,6 +279,13 @@ export function AiraAssistant() {
               "fixed inset-y-0 right-0 z-50 flex h-dvh w-full flex-col bg-background text-ink shadow-lg outline-none sm:w-[440px] sm:border-l sm:border-line",
               !reducedMotion && "gs-aira-panel",
             )}
+            onEscapeKeyDown={(event) => {
+              // Esc first stops listening; a second Esc closes the panel.
+              if (voice.listening) {
+                event.preventDefault();
+                voice.stop();
+              }
+            }}
             onOpenAutoFocus={(event) => {
               event.preventDefault();
               inputRef.current?.focus();
@@ -295,9 +344,7 @@ export function AiraAssistant() {
                       </span>
                       <div className="space-y-1">
                         <h3 className="text-lg font-semibold text-ink">{name ? `Hi ${name}, I'm ${AI_ASSISTANT_NAME}` : `Hi, I'm ${AI_ASSISTANT_NAME}`}</h3>
-                        <p className="text-sm leading-relaxed text-ink-muted">
-                          I can look up your leads, deals, pipeline, revenue and tasks, and explain how to use the CRM. Plain words are fine.
-                        </p>
+                        <p className="text-sm leading-relaxed text-ink-muted">{ASSISTANT_GREETING}</p>
                       </div>
                     </div>
                     <StarterGroup label="Your data" starters={startersForPath(pathname)} onAsk={ask} reducedMotion={reducedMotion} />
@@ -305,11 +352,20 @@ export function AiraAssistant() {
                   </div>
                 ) : (
                   <ol role="log" aria-label="Conversation" aria-live="polite" aria-busy={pending} className="flex flex-col gap-5">
-                    {turns.map((turn) =>
+                    {turns.map((turn, index) =>
                       turn.role === "user" ? (
                         <UserTurn key={turn.id} content={turn.content} />
                       ) : (
-                        <AssistantTurn key={turn.id} turn={turn} onNavigate={() => setOpen(false)} />
+                        <AssistantTurn
+                          key={turn.id}
+                          turn={turn}
+                          onNavigate={() => setOpen(false)}
+                          onUpdate={(patch) => setTurns((current) => updateTurn(current, turn.id, patch))}
+                          onAsk={ask}
+                          showFollowUps={index === turns.length - 1 && !pending && !error}
+                          onTryAgain={index === turns.length - 1 && !pending ? () => tryAgain(turn.id) : undefined}
+                          reducedMotion={reducedMotion}
+                        />
                       ),
                     )}
                     {pending && <ThinkingTurn reducedMotion={reducedMotion} />}
@@ -343,7 +399,7 @@ export function AiraAssistant() {
               <label htmlFor="aira-input" className="sr-only">
                 Your question
               </label>
-              <div className="flex items-end gap-2 rounded-2xl border border-line-strong bg-surface py-1.5 pr-1.5 pl-3.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
+              <div className="flex items-end gap-1 rounded-2xl border border-line-strong bg-surface py-1.5 pr-1.5 pl-3.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
                 <textarea
                   id="aira-input"
                   ref={inputRef}
@@ -352,10 +408,11 @@ export function AiraAssistant() {
                   onKeyDown={onKeyDown}
                   maxLength={ASSISTANT_QUESTION_MAX}
                   rows={1}
-                  placeholder={`Ask ${AI_ASSISTANT_NAME} about your CRM…`}
+                  placeholder={voice.listening ? "Listening…" : `Ask ${AI_ASSISTANT_NAME} about your CRM…`}
                   aria-describedby="aira-hint"
                   className="max-h-32 min-h-9 flex-1 resize-none overflow-y-auto bg-transparent py-1.5 text-sm leading-5 text-ink placeholder:text-ink-muted focus-visible:outline-none"
                 />
+                <VoiceControls voice={voice} disabled={pending} reducedMotion={reducedMotion} />
                 <button
                   type="submit"
                   disabled={pending || draft.trim() === ""}
@@ -369,6 +426,11 @@ export function AiraAssistant() {
                   )}
                 </button>
               </div>
+              {voice.message && (
+                <p role="status" data-testid="aira-voice-message" className="mt-2 text-xs text-ink-muted">
+                  {voice.message}
+                </p>
+              )}
               <div id="aira-hint" className="mt-2 space-y-0.5 text-xs text-ink-muted">
                 <div className="flex items-center justify-between gap-2">
                   <span>Enter to send, Shift+Enter for new line, {shortcut} to toggle</span>

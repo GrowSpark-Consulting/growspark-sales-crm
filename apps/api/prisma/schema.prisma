@@ -143,6 +143,23 @@ enum DraftLanguage {
   @@map("draft_language")
 }
 
+// Assistant feedback (D180): thumbs up or down on an answer.
+enum AssistantFeedbackRating {
+  UP
+  DOWN
+
+  @@map("assistant_feedback_rating")
+}
+
+enum AssistantFeedbackReason {
+  WRONG_NUMBERS
+  NOT_HELPFUL
+  TOO_LONG
+  OTHER
+
+  @@map("assistant_feedback_reason")
+}
+
 // AI Day 2 (D116): a lead score's band, also used for the staff override.
 enum LeadScoreBand {
   HOT
@@ -192,6 +209,7 @@ model Organization {
   notifications       Notification[]
   aiUsageLogs         AiUsageLog[]
   emailTemplates      EmailTemplate[]
+  assistantFeedback   AssistantFeedback[]
   users               User[]
   sessions            Session[]
   apiKeys             ApiKey[]
@@ -248,6 +266,7 @@ model User {
   ownedQuotations       Quotation[]         @relation("QuotationOwner")
   aiUsageLogs           AiUsageLog[]        @relation("AiUsageLogUser")
   emailTemplates        EmailTemplate[]     @relation("EmailTemplateOwner")
+  assistantFeedback     AssistantFeedback[] @relation("AssistantFeedbackUser")
 
   @@unique([organizationId, email])
   @@map("users")
@@ -889,4 +908,26 @@ model EmailTemplate {
 
   @@index([organizationId, userId, updatedAt])
   @@map("email_templates")
+}
+
+// Assistant feedback (D180). Metadata only: never the question or the answer
+// text, so no customer data is kept here. Not an audited business record.
+model AssistantFeedback {
+  id             String                   @id @default(uuid(7)) @db.Uuid
+  organizationId String                   @map("organization_id") @db.Uuid
+  userId         String                   @map("user_id") @db.Uuid
+  rating         AssistantFeedbackRating
+  // DOWN only, and optional.
+  reason         AssistantFeedbackReason?
+  questionLength Int                      @map("question_length")
+  // Tool names, validated by packages/shared.
+  toolsUsed      String[]                 @map("tools_used")
+  createdAt      DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  user         User         @relation("AssistantFeedbackUser", fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, userId, createdAt])
+  @@map("assistant_feedback")
 }

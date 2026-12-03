@@ -31,7 +31,9 @@ export interface GeminiResponseLike {
   text?: string | undefined;
   functionCalls?: { id?: string | undefined; name?: string | undefined; args?: Record<string, unknown> | undefined }[] | undefined;
   candidates?: { content?: { role?: string | undefined; parts?: GeminiPartLike[] | undefined } | undefined }[] | undefined;
-  usageMetadata?: { promptTokenCount?: number | undefined; candidatesTokenCount?: number | undefined } | undefined;
+  usageMetadata?:
+    | { promptTokenCount?: number | undefined; candidatesTokenCount?: number | undefined; thoughtsTokenCount?: number | undefined }
+    | undefined;
 }
 
 export interface GeminiClientLike {
@@ -64,6 +66,22 @@ function isModelContent(value: unknown): value is GeminiContent {
   return content.role === 'model' && Array.isArray(content.parts) && content.parts.length > 0;
 }
 
+/**
+ * The least thinking a Gemini 3.x model allows (D185). The 3.x Flash-Lite
+ * models (the configured gemini-3.5-flash-lite and the 3.1 backup) already
+ * default to "minimal"; sending it pins that choice if a default ever changes.
+ */
+export const LOWEST_THINKING_LEVEL = 'minimal';
+
+/** Raised inside the adapter when the model refuses the thinking setting (a 400 that names it). */
+class ThinkingSettingRejected extends Error {}
+
+function isThinkingRejection(err: unknown): boolean {
+  const e = (err ?? {}) as { status?: unknown; code?: unknown; message?: unknown };
+  const status = typeof e.status === 'number' ? e.status : typeof e.code === 'number' ? e.code : undefined;
+  return (status === 400 || e.status === 'INVALID_ARGUMENT') && typeof e.message === 'string' && /thinking/i.test(e.message);
+}
+
 /** Maps anything the SDK throws to one of our codes. Never includes the prompt or the key. */
 export function mapGeminiError(err: unknown): AiError {
   if (err instanceof AiError) return err;
@@ -82,6 +100,7 @@ function toUsage(model: string, response: GeminiResponseLike): AiUsage {
     model,
     inputTokens: response.usageMetadata?.promptTokenCount ?? null,
     outputTokens: response.usageMetadata?.candidatesTokenCount ?? null,
+    thinkingTokens: response.usageMetadata?.thoughtsTokenCount ?? null,
   };
 }
 
@@ -163,6 +182,8 @@ function parseTurn(response: GeminiResponseLike): ParsedTurn {
 
 export function createGeminiProvider(options: GeminiProviderOptions): AiProvider {
   const { client, model, timeoutMs } = options;
+  /** Set once a model refuses the thinking setting; later calls leave it out. */
+  let thinkingRefused = false;
 
   /** Enforces AI_TIMEOUT_MS even if the client ignores the abort signal. */
   async function call(params: { contents: unknown; config: Record<string, unknown> }): Promise<GeminiResponseLike> {
@@ -184,6 +205,7 @@ export function createGeminiProvider(options: GeminiProviderOptions): AiProvider
     try {
       return await Promise.race([request, timeout]);
     } catch (err) {
+      if (params.config.thinkingConfig !== undefined && isThinkingRejection(err)) throw new ThinkingSettingRejected();
       throw mapGeminiError(err);
     } finally {
       clearTimeout(timer);
@@ -207,25 +229,37 @@ export function createGeminiProvider(options: GeminiProviderOptions): AiProvider
     },
 
     async chatWithTools(request: ChatWithToolsRequest): Promise<ChatWithToolsResult> {
-      const response = await call({
-        contents: toContents(request.messages),
-        config: {
-          systemInstruction: request.system,
-          // Declarations stay even in NONE mode: the history holds calls to them.
-          tools: [
-            {
-              functionDeclarations: request.tools.map((tool) => ({
-                name: tool.name,
-                description: tool.description,
-                parametersJsonSchema: tool.parameters,
-              })),
-            },
-          ],
-          toolConfig: toToolConfig(request.toolChoice),
-          ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
-          ...(request.maxOutputTokens !== undefined ? { maxOutputTokens: request.maxOutputTokens } : {}),
-        },
-      });
+      const contents = toContents(request.messages);
+      const baseConfig: Record<string, unknown> = {
+        systemInstruction: request.system,
+        // Declarations stay even in NONE mode: the history holds calls to them.
+        tools: [
+          {
+            functionDeclarations: request.tools.map((tool) => ({
+              name: tool.name,
+              description: tool.description,
+              parametersJsonSchema: tool.parameters,
+            })),
+          },
+        ],
+        toolConfig: toToolConfig(request.toolChoice),
+        ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
+        ...(request.maxOutputTokens !== undefined ? { maxOutputTokens: request.maxOutputTokens } : {}),
+      };
+      const send = (withThinking: boolean) =>
+        call({
+          contents,
+          config: { ...baseConfig, ...(withThinking ? { thinkingConfig: { thinkingLevel: LOWEST_THINKING_LEVEL } } : {}) },
+        });
+      let response: GeminiResponseLike;
+      try {
+        response = await send(request.thinking === 'lowest' && !thinkingRefused);
+      } catch (err) {
+        if (!(err instanceof ThinkingSettingRejected)) throw err;
+        // A model without thinking levels: answer without the setting, and stop sending it.
+        thinkingRefused = true;
+        response = await send(false);
+      }
       const usage = toUsage(model, response);
       const turn = parseTurn(response);
       // In NONE mode a stray call is ignored; only the text counts.

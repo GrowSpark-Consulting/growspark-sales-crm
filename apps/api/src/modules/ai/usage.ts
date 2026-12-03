@@ -7,6 +7,7 @@ import type { RequestContext } from '../../lib/context.js';
 import { configuredModelName, getAiConfig, isAiAvailable } from './config.js';
 import { AiError } from './errors.js';
 import type { AiUsage } from './provider/types.js';
+import { assistantFeedbackCounts } from './assistant/feedback.service.js';
 
 /**
  * One AiUsageLog row per AI call: who, which feature, model, tokens, time,
@@ -182,11 +183,16 @@ export async function getAiUsageSummary(ctx: RequestContext): Promise<AiUsageRes
     return rows.map((row) => ({ feature: row.feature, status: row.status, count: row._count._all }));
   };
 
-  const [todayRows, weekRows] = await Promise.all([group(today.start), group(weekStart)]);
+  const [todayRows, weekRows, feedback] = await Promise.all([
+    group(today.start),
+    group(weekStart),
+    assistantFeedbackCounts(ctx, organization.timezone, now),
+  ]);
   return {
     enabled: isAiAvailable(config),
     today: todayRows,
     last7Days: weekRows,
     limits: { userHourly: config.userHourlyLimit, orgDaily: config.orgDailyLimit, orgPerMinute: config.orgMinuteLimit },
+    feedback,
   };
 }

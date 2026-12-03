@@ -139,3 +139,97 @@ describe("AuditLogPageClient", () => {
     expect(screen.queryByText(/\$argon2id\$/)).toBeNull();
   });
 });
+
+describe("AuditLogPageClient tabs: Activity and AI usage (D188)", () => {
+  function usageResponse() {
+    return {
+      data: {
+        enabled: true,
+        today: [{ feature: "ASSISTANT", status: "OK", count: 4 }],
+        last7Days: [{ feature: "ASSISTANT", status: "OK", count: 11 }],
+        limits: { userHourly: 30, orgDaily: 400, orgPerMinute: 12 },
+        feedback: { up: 3, down: 1 },
+      },
+    };
+  }
+  function adminFetch() {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(meResponse(ROLES.ADMIN)));
+      if (url.includes("/users/options")) return Promise.resolve(jsonResponse(userOptionsResponse()));
+      if (url.includes("/audit-events")) return Promise.resolve(jsonResponse(auditListResponse()));
+      if (url.includes("/ai/usage")) return Promise.resolve(jsonResponse(usageResponse()));
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+  const calls = (fetchMock: ReturnType<typeof vi.fn>, path: string) => fetchMock.mock.calls.filter(([url]) => String(url).includes(path));
+
+  it("opens on Activity by default; the AI usage card is not loaded", async () => {
+    const fetchMock = adminFetch();
+    renderWithClient();
+    expect(await screen.findByText("User created")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Activity" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "AI usage" }).getAttribute("aria-selected")).toBe("false");
+    expect(screen.queryByRole("heading", { name: "AI usage" })).toBeNull();
+    expect(calls(fetchMock, "/ai/usage")).toHaveLength(0);
+  });
+
+  it("?tab=ai-usage shows the AI usage card for an Admin, and not the audit list", async () => {
+    currentSearch = "tab=ai-usage";
+    const fetchMock = adminFetch();
+    renderWithClient();
+    expect(await screen.findByRole("heading", { name: "AI usage" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "AI usage" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByTestId("ai-usage-feedback").textContent).toContain("3 thumbs up");
+    expect(screen.queryByText("User created")).toBeNull();
+    expect(calls(fetchMock, "/audit-events")).toHaveLength(0);
+  });
+
+  it("an unknown tab value falls back to Activity", async () => {
+    currentSearch = "tab=nonsense";
+    adminFetch();
+    renderWithClient();
+    expect(await screen.findByText("User created")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Activity" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("choosing a tab writes it to the URL (and Activity removes it)", async () => {
+    adminFetch();
+    const { unmount } = renderWithClient();
+    await screen.findByText("User created");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "AI usage" }), { button: 0 });
+    await waitFor(() => expect(replaceMock).toHaveBeenCalledWith("/settings/audit-log?tab=ai-usage"));
+    unmount();
+
+    replaceMock.mockClear();
+    currentSearch = "tab=ai-usage";
+    renderWithClient();
+    await screen.findByRole("heading", { name: "AI usage" });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Activity" }), { button: 0 });
+    await waitFor(() => expect(replaceMock).toHaveBeenCalledWith("/settings/audit-log"));
+  });
+
+  it("the tabs are reachable by keyboard: arrow keys move between them", async () => {
+    adminFetch();
+    renderWithClient();
+    await screen.findByText("User created");
+    const activity = screen.getByRole("tab", { name: "Activity" });
+    activity.focus();
+    fireEvent.keyDown(activity, { key: "ArrowRight" });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tab", { name: "AI usage" })));
+  });
+
+  it("a Staff user opening ?tab=ai-usage is sent to /forbidden and the usage is never requested", async () => {
+    currentSearch = "tab=ai-usage";
+    const fetchMock = vi.fn((input: RequestInfo | URL) =>
+      Promise.resolve(String(input).includes("/auth/me") ? jsonResponse(meResponse(ROLES.STAFF)) : jsonResponse({}, 403)),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { container } = renderWithClient();
+    await waitFor(() => expect(replaceMock).toHaveBeenCalledWith("/forbidden"));
+    expect(container.innerHTML).toBe("");
+    expect(calls(fetchMock, "/ai/usage")).toHaveLength(0);
+  });
+});

@@ -12,6 +12,7 @@ import { SettingsPageClient } from "@/components/settings/settings-page-client";
 import { ProfilePageClient } from "@/components/settings/profile-page-client";
 import { LeadSourcesSettingsPageClient, moveId } from "@/components/settings/lead-sources-settings-page-client";
 import { PipelineSettingsPageClient } from "@/components/settings/pipeline-settings-page-client";
+import { OrganizationSettingsPageClient } from "@/components/settings/organization-settings-page-client";
 import { selectableLeadSources } from "@/hooks/use-lead-sources";
 
 function jsonResponse(body: unknown, status = 200) {
@@ -76,6 +77,34 @@ describe("Settings hub", () => {
     ] as const) {
       expect((await screen.findByRole("link", { name })).getAttribute("href")).toBe(href);
     }
+  });
+});
+
+describe("Settings hub: Audit log tile and Organisation (D188)", () => {
+  it("the Audit log tile mentions AI usage", async () => {
+    stubFetch(ROLES.ADMIN);
+    renderWithClient(<SettingsPageClient />);
+    const tile = await screen.findByRole("link", { name: /Audit log/ });
+    expect(tile.textContent).toContain("Who changed what, and when. Also AI usage.");
+  });
+
+  it("Organisation no longer shows the AI usage card or asks for it", async () => {
+    const fetchMock = stubFetch(ROLES.ADMIN, (url) =>
+      url.includes("/settings/organization")
+        ? jsonResponse({
+            data: {
+              id: "org-1", name: "Test Org", timezone: "Asia/Kolkata", currency: "INR", legalName: null, addressLine1: null, addressLine2: null,
+              city: null, state: null, postalCode: null, country: null, phone: null, email: null, website: null, gstin: null,
+            },
+          })
+        : url.includes("/ai/usage")
+          ? jsonResponse({ data: { enabled: true, today: [], last7Days: [], limits: { userHourly: 1, orgDaily: 1, orgPerMinute: 1 } } })
+          : undefined,
+    );
+    renderWithClient(<OrganizationSettingsPageClient />);
+    expect(await screen.findByLabelText(/Display name/)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "AI usage" })).toBeNull();
+    expect(callsTo(fetchMock, "GET", "/ai/usage")).toHaveLength(0);
   });
 });
 

@@ -30,7 +30,7 @@ describe("assistant presentation helpers", () => {
   it("the button label reads the name constant", () => {
     expect(ASK_LABEL).toBe(`Ask ${AI_ASSISTANT_NAME}`);
     expect(WORKING_LABEL).toBe(`${AI_ASSISTANT_NAME} is working on it`);
-    expect(ASSISTANT_SUBTITLE).toBe("Read-only assistant");
+    expect(ASSISTANT_SUBTITLE).toBe("Insights, answers and tasks");
   });
 
   it("builds record links for every type", () => {
@@ -81,16 +81,24 @@ describe("assistant presentation helpers", () => {
     }
   });
 
-  it("chooses starters by page: the page's question first, then the general set, 4 in all, no repeats", () => {
+  it("chooses starters by page: the page's questions first, then the general set, 4 in all, no repeats", () => {
     const first = (path: string) => startersForPath(path)[0]!.question;
     expect(first("/leads")).toBe("Which leads need attention today?");
     expect(first("/deals")).toBe("Which deals close this month?");
     expect(first("/tasks")).toBe("What's overdue for me?");
     expect(first("/reports")).toBe("How much revenue did we win last quarter?");
-    expect(first(`/leads/${ID}`)).toBe("Tell me about this lead");
-    expect(first(`/deals/${ID}`)).toBe("Tell me about this deal");
+    expect(first(`/leads/${ID}`)).toBe("Catch me up on this lead");
+    expect(first(`/deals/${ID}`)).toBe("Catch me up on this deal");
+    // Record pages: a catch-up and a task for this record (D181, D179).
+    expect(startersForPath(`/deals/${ID}`)[1]!.question).toBe("Add a follow-up task for tomorrow");
+    // List pages: three of their own (D183).
+    expect(startersForPath("/tasks").slice(0, 3).map((starter) => starter.question)).toEqual(["What's overdue for me?", "What's due today?", "Show my upcoming tasks"]);
+    expect(startersForPath("/reports/").slice(0, 2).map((starter) => starter.question)).toEqual([
+      "How much revenue did we win last quarter?",
+      "Show won revenue by month this year",
+    ]);
     expect(startersForPath("/companies").map((starter) => starter.question)).toEqual(STARTER_QUESTIONS.map((starter) => starter.question));
-    for (const path of ["/", "/leads", "/deals", "/tasks", "/reports", `/leads/${ID}`]) {
+    for (const path of ["/", "/leads", "/deals", "/tasks", "/reports", `/leads/${ID}`, `/deals/${ID}`]) {
       const questions = startersForPath(path).map((starter) => starter.question);
       expect(questions).toHaveLength(4);
       expect(new Set(questions).size).toBe(4);

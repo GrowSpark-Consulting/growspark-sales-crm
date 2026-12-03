@@ -270,14 +270,47 @@ the top bar, the floating launcher at the bottom right, or Ctrl+J (Cmd+J on a
 Mac) opens a side panel
 that answers questions about leads, deals, the pipeline, revenue and tasks
 ("Which deals close this month?", "What's overdue for me?"), with chips that
-open the records it found. It is **read-only**: the model can only ask for one
-of eight lookup tools (`search_records`, `list_leads`, `lead_stats`,
-`list_deals`, `pipeline_summary`, `revenue_summary`, `list_tasks`,
-`get_record`); our code checks the user's permission for each one, runs the
-existing services, and sends back at most 10 trimmed rows — never email,
-phone, enquiry text or notes. At most 4 lookup rounds per question, then one
-final answer; if the AI fails after something was found, our code answers with
-what was found. Links come only from the lookups, never from the model's text.
+open the records it found. **The AI never writes to the database.** The model
+can only ask for one of nine tools: eight lookups (`search_records`,
+`list_leads`, `lead_stats`, `list_deals`, `pipeline_summary`,
+`revenue_summary`, `list_tasks`, `get_record`) and `propose_task`, which saves
+nothing and only prepares a task card (D179). Our code checks the user's
+permission for each tool, runs the existing services, and sends back at most
+10 trimmed rows — never email, phone, enquiry text or a lead's notes. At most 4
+tool rounds per question, then one final answer; the lookups the model asks
+for in one round run in parallel, and the model is asked for its lowest
+thinking level (D185). A 503 or a timeout is retried once when the question's
+time budget allows; a 429 never is. If the AI fails after something was found,
+our code answers with what was found, says why in plain words ("the AI service
+was busy / took too long / has reached its usage limit for now"), and offers
+**Try again**; empty tables and charts are never shown (D186). Each request
+logs one `assistant request timing` line at info level (durations, call and
+tool counts, tokens, failure class; never the question, answer or record
+data). Links come only from the tools, never from the model's text.
+
+Richer answers cost **no extra AI calls** (D178): each lookup also builds
+candidate displays from its own rows — a compact table (at most 10 rows, with
+"View lead" / "View deal" row links) or a small bar or line chart (theme
+colours, a "Show data" table, no animation under reduced motion). The model
+picks one by id in a short `<answer_meta>` trailer on the same answer, along
+with 2–3 follow-up questions shown as chips; every figure in a table or chart
+comes from the tool result, never from the model's text. On a lead or deal
+page, **Catch me up** asks `get_record` for a fuller picture (D181): recent
+activities with the start of their notes (contact details removed), open and
+overdue tasks, the last call or meeting, and a deal's latest quotation. "Add a
+follow-up task for tomorrow" (in English, Hindi, Tamil or a mix) returns a
+task card with the due date resolved in the organisation's time zone (10:00 by
+default); the person can edit the title, date and time, and only **Create
+task** calls the normal `POST /api/v1/activities` with their own permissions —
+"Nothing is saved until you confirm." Each answer has a quiet thumbs up/down
+(D180): `POST /api/v1/ai/assistant/feedback` stores the rating, an optional
+reason, the question's length and the tool names — never the question or the
+answer — and admins see 7-day counts on the AI usage card (Settings → Audit
+log → **AI usage** tab, `?tab=ai-usage`; D188). A microphone
+button (Chrome and Edge only; hidden elsewhere) fills the question box from
+speech in English, Hindi or Tamil using the browser's own recognition; the
+CRM never receives audio, and nothing is sent until the person presses Send
+(D182).
 Nothing about the conversation is stored (closing the panel keeps it; a refresh
 or "New chat" clears it). The name is one constant, `AI_ASSISTANT_NAME` in
 `packages/shared/src/ai.ts` (D147); tests fail if it, or the old "Ask AI"
@@ -305,7 +338,7 @@ never opens the panel by itself (D167). Under reduced motion none of it moves.
 
 Aira also answers **how-to and product questions** ("how do I convert a
 lead?", "what is the Reports module for?") from a built-in guide to the app
-(`apps/api/src/modules/ai/assistant/product-guide.ts`, about 2,200 tokens, part
+(`apps/api/src/modules/ai/assistant/product-guide.ts`, about 2,500 tokens, part
 of the system prompt), so such a question costs one AI call and no lookups
 (D142). A test fails if a sidebar module is added without updating the guide.
 It copes with informal wording, typos and Hinglish, follows up on earlier

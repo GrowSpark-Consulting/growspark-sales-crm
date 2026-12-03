@@ -55,6 +55,8 @@ export const aiUsageResponseSchema = z.object({
     today: z.array(usageCountsSchema),
     last7Days: z.array(usageCountsSchema),
     limits: z.object({ userHourly: z.number().int(), orgDaily: z.number().int(), orgPerMinute: z.number().int() }),
+    /** Assistant answers rated helpful (UP) or not (DOWN) in the last 7 days (D180). */
+    feedback: z.object({ up: z.number().int().nonnegative(), down: z.number().int().nonnegative() }),
   }),
 });
 export type AiUsageResponse = z.infer<typeof aiUsageResponseSchema>;
@@ -369,11 +371,13 @@ export const ASSISTANT_TOOL_NAMES = [
   'revenue_summary',
   'list_tasks',
   'get_record',
+  /** Writes nothing: it prepares a task the person confirms on a card (D179). */
+  'propose_task',
 ] as const;
 export const assistantToolNameSchema = z.enum(ASSISTANT_TOOL_NAMES);
 export type AssistantToolName = z.infer<typeof assistantToolNameSchema>;
 
-/** The words under an answer ("Based on: Leads, Deals"). Display only. */
+/** The words under an answer ("Sources: Leads, Deals"). Display only; propose_task is not a source of data. */
 export const ASSISTANT_TOOL_SOURCE_LABELS: Record<AssistantToolName, string> = {
   search_records: 'Search',
   list_leads: 'Leads',
@@ -383,6 +387,7 @@ export const ASSISTANT_TOOL_SOURCE_LABELS: Record<AssistantToolName, string> = {
   revenue_summary: 'Revenue',
   list_tasks: 'Tasks',
   get_record: 'Record details',
+  propose_task: 'Task proposal',
 };
 
 export const ASSISTANT_LINK_TYPES = ['lead', 'deal', 'contact', 'company', 'quotation'] as const;
@@ -424,15 +429,168 @@ export const assistantLinkSchema = z.object({
 });
 export type AssistantLink = z.infer<typeof assistantLinkSchema>;
 
+// --- Rich answers (D178): one table or chart, built by our code from tool rows ---
+
+/** Rows in a table and points in a chart, whatever the tool returned. */
+export const ASSISTANT_BLOCK_ROW_MAX = 10;
+
+const assistantTableColumnSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  /** Numbers and money are right-aligned. */
+  align: z.enum(['start', 'end']),
+});
+
+export const assistantTableBlockSchema = z.object({
+  kind: z.literal('table'),
+  title: z.string(),
+  columns: z.array(assistantTableColumnSchema).min(1).max(5),
+  rows: z
+    .array(
+      z.object({
+        /** One display string per column, from the tool's own rows (never the model's text). */
+        cells: z.array(z.string()),
+        /** "View lead" / "View deal": the record the row is about. */
+        link: assistantLinkSchema.nullable(),
+      }),
+    )
+    .max(ASSISTANT_BLOCK_ROW_MAX),
+  /** "Showing 10 of 24 leads." when the list is longer than the table. */
+  note: z.string().nullable(),
+});
+export type AssistantTableBlock = z.infer<typeof assistantTableBlockSchema>;
+
+export const assistantChartBlockSchema = z.object({
+  kind: z.literal('chart'),
+  /** bar: counts or money by group; line: a monthly trend. */
+  chart: z.enum(['bar', 'line']),
+  title: z.string(),
+  /** What the values are, for the axis and the data table ("Won revenue", "Leads"). */
+  valueLabel: z.string(),
+  /** What each point is ("Stage", "Month", "Source"). */
+  categoryLabel: z.string(),
+  unit: z.enum(['count', 'money']),
+  points: z
+    .array(
+      z.object({
+        label: z.string(),
+        /** For drawing only (bar length, line height). */
+        value: z.number().finite(),
+        /** Exactly as the tool result shows it ("₹ 2,50,000.00", "12"). */
+        display: z.string(),
+      }),
+    )
+    .min(1)
+    .max(24),
+  note: z.string().nullable(),
+});
+export type AssistantChartBlock = z.infer<typeof assistantChartBlockSchema>;
+
+export const assistantBlockSchema = z.discriminatedUnion('kind', [assistantTableBlockSchema, assistantChartBlockSchema]);
+export type AssistantBlock = z.infer<typeof assistantBlockSchema>;
+
+// --- Suggested follow-up questions (D178) -------------------------------------
+
+export const ASSISTANT_FOLLOW_UP_MAX = 3;
+export const ASSISTANT_FOLLOW_UP_LENGTH_MAX = 80;
+
+// --- A task proposal, confirmed by the person (D179) ------------------------------
+
+export const ASSISTANT_TASK_TITLE_MAX = 120;
+export const ASSISTANT_TASK_RECORD_TYPES = ['lead', 'deal', 'contact', 'company'] as const;
+
+/**
+ * What propose_task prepared. Nothing is saved: the panel shows it as a card
+ * and only "Create task" calls the normal activities API as the signed-in user.
+ */
+export const assistantTaskProposalSchema = z.object({
+  kind: z.literal('task'),
+  title: z.string().min(1).max(ASSISTANT_TASK_TITLE_MAX),
+  /** YYYY-MM-DD in the organisation's time zone. */
+  date: z.string(),
+  /** HH:MM, 24-hour, in the organisation's time zone. */
+  time: z.string(),
+  /** The same moment in UTC. */
+  dueAt: z.string(),
+  timeZone: z.string(),
+  record: z.object({
+    type: z.enum(ASSISTANT_TASK_RECORD_TYPES),
+    id: z.string(),
+    label: z.string(),
+  }),
+});
+export type AssistantTaskProposal = z.infer<typeof assistantTaskProposalSchema>;
+
+/**
+ * Why our own fallback answer was written (D186): busy (a 503, or our own
+ * per-minute guard), slow (a timeout), limit (a 429 quota or our own hourly or
+ * daily limit), error (anything else). The wording below is the only copy for
+ * it; the server puts it at the top of the reply.
+ */
+export const ASSISTANT_FALLBACK_REASONS = ['busy', 'slow', 'limit', 'error'] as const;
+export const assistantFallbackReasonSchema = z.enum(ASSISTANT_FALLBACK_REASONS);
+export type AssistantFallbackReason = z.infer<typeof assistantFallbackReasonSchema>;
+
+export const ASSISTANT_FALLBACK_LEAD: Record<AssistantFallbackReason, string> = {
+  busy: 'I could not finish that one, the AI service was busy. Here is what I found:',
+  slow: 'I could not finish that one, the AI service took too long. Here is what I found:',
+  limit: 'I could not finish that one, the AI service has reached its usage limit for now. Here is what I found:',
+  error: 'I could not finish that one, the AI service had a problem. Here is what I found:',
+};
+
 export const assistantResponseSchema = z.object({
   data: z.object({
     reply: z.string(),
     /** Records found by the tools, never taken from the model's text. */
     links: z.array(assistantLinkSchema),
-    /** Tool names used, in order, without repeats (for "Based on: ..."). */
+    /** Tool names used, in order, without repeats (for "Sources: ..."). */
     toolsUsed: z.array(assistantToolNameSchema),
     /** True when the reply was written by our code from the tool results because the AI could not finish. */
     fallback: z.boolean(),
+    /** Set only when `fallback` is true: why the AI could not finish (D186). */
+    fallbackReason: assistantFallbackReasonSchema.nullable(),
+    /** At most one table or chart per answer, built from real tool rows (D178). */
+    block: assistantBlockSchema.nullable(),
+    /** Up to three next questions, from the same model call (D178). */
+    followUps: z.array(z.string().min(1).max(ASSISTANT_FOLLOW_UP_LENGTH_MAX)).max(ASSISTANT_FOLLOW_UP_MAX),
+    /** A task to confirm (D179); nothing has been saved. */
+    action: assistantTaskProposalSchema.nullable(),
   }),
 });
 export type AssistantResponse = z.infer<typeof assistantResponseSchema>;
+
+// --- POST /ai/assistant/feedback (D180) ---------------------------------------------
+
+export const ASSISTANT_FEEDBACK_RATINGS = ['UP', 'DOWN'] as const;
+export const assistantFeedbackRatingSchema = z.enum(ASSISTANT_FEEDBACK_RATINGS);
+export type AssistantFeedbackRating = z.infer<typeof assistantFeedbackRatingSchema>;
+
+export const ASSISTANT_FEEDBACK_REASONS = ['WRONG_NUMBERS', 'NOT_HELPFUL', 'TOO_LONG', 'OTHER'] as const;
+export const assistantFeedbackReasonSchema = z.enum(ASSISTANT_FEEDBACK_REASONS);
+export type AssistantFeedbackReason = z.infer<typeof assistantFeedbackReasonSchema>;
+
+/** Per user per hour; counted from the table (D180). */
+export const ASSISTANT_FEEDBACK_HOURLY_LIMIT = 60;
+
+/**
+ * Strict on purpose: only a rating, an optional reason, the question's length
+ * and the tool names. Any other key (a question or answer text) is refused, so
+ * customer data can never be stored through this route.
+ */
+export const assistantFeedbackRequestSchema = z
+  .object({
+    rating: assistantFeedbackRatingSchema,
+    reason: assistantFeedbackReasonSchema.nullable().optional(),
+    questionLength: z.number().int().min(0).max(ASSISTANT_QUESTION_MAX),
+    toolsUsed: z
+      .array(assistantToolNameSchema)
+      .max(ASSISTANT_TOOL_NAMES.length)
+      .refine((names) => new Set(names).size === names.length, 'Each tool once'),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.rating === 'UP' && value.reason) {
+      ctx.addIssue({ code: 'custom', path: ['reason'], message: 'A reason goes with a thumbs down only.' });
+    }
+  });
+export type AssistantFeedbackRequest = z.infer<typeof assistantFeedbackRequestSchema>;

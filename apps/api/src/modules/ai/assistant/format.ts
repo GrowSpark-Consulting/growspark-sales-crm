@@ -10,8 +10,15 @@ import { orgDateBounds, orgDateKey } from '../../../lib/org-time.js';
 
 /** Customer- or staff-written text that the model sees is wrapped in this tag (D135). */
 export const UNTRUSTED_DATA_TAG = 'untrusted_data';
+/** The model ends its answer with this tag: the display it chose and follow-up questions (D178). */
+export const ANSWER_META_TAG = 'answer_meta';
 
-const TAG_PATTERN = /<\s*\/?\s*untrusted_(?:data|enquiry)[^>]*>?/gi;
+/**
+ * Our own tags. Inside customer text they become "[removed]", so a lead's
+ * name or a task title can never close a wrapper early or fake the answer's
+ * metadata; echoed by the model, they are stripped from the reply.
+ */
+export const TAG_PATTERN = /<\s*\/?\s*(?:untrusted_(?:data|enquiry)|answer_meta)[^>]*>?/gi;
 
 /** Removes our tags and control characters, collapses whitespace, and clips. */
 export function plain(text: string | null | undefined, max = 80): string | null {
@@ -177,6 +184,87 @@ export function dayRange(fromKey: string, toKey: string, timeZone: string): DayR
 }
 
 export class ToolArgumentError extends Error {}
+
+// --- Due dates for a proposed task (D179) --------------------------------------
+
+const WEEKDAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const;
+
+/** The words propose_task accepts for "due" (the model maps Hindi, Tamil or mixed wording to these). */
+export const DUE_WORDS = [
+  'today',
+  'tomorrow',
+  'day_after_tomorrow',
+  ...WEEKDAYS,
+  ...WEEKDAYS.map((day) => `next_${day}` as const),
+  'next_week',
+  'in_N_days',
+  'in_N_weeks',
+  'YYYY-MM-DD',
+] as const;
+
+/** How far ahead a proposed task may be due. */
+export const DUE_MAX_DAYS_AHEAD = 366;
+export const DEFAULT_DUE_TIME = { hour: 10, minute: 0 } as const;
+
+/**
+ * Turns the model's due word into an organisation calendar date. A plain
+ * weekday is the next such day after today ("monday" said on a Monday is a
+ * week later); "next_<weekday>" is that day in next week (weeks start Monday);
+ * "next_week" is next week's Monday. Past dates and dates over a year ahead
+ * are refused.
+ */
+export function resolveDueDay(due: string, now: Date, timeZone: string): string {
+  const today = orgDateKey(now, timeZone);
+  const word = due.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  const weekdayIndex = (utcDate(today).getUTCDay() + 6) % 7; // Monday 0
+  const weekStart = addDays(today, -weekdayIndex);
+  let key: string | null = null;
+
+  const explicit = due.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(explicit) && dateKeySchema.safeParse(explicit).success) key = explicit;
+  else if (word === 'today') key = today;
+  else if (word === 'tomorrow') key = addDays(today, 1);
+  else if (word === 'day_after_tomorrow') key = addDays(today, 2);
+  else if (word === 'next_week') key = addDays(weekStart, 7);
+  else {
+    const plainDay = WEEKDAYS.indexOf(word as (typeof WEEKDAYS)[number]);
+    const nextDay = word.startsWith('next_') ? WEEKDAYS.indexOf(word.slice(5) as (typeof WEEKDAYS)[number]) : -1;
+    const inDays = /^in_(\d{1,3})_days?$/.exec(word);
+    const inWeeks = /^in_(\d{1,2})_weeks?$/.exec(word);
+    if (plainDay >= 0) key = addDays(today, ((plainDay - weekdayIndex + 6) % 7) + 1);
+    else if (nextDay >= 0) key = addDays(weekStart, 7 + nextDay);
+    else if (inDays) key = addDays(today, Number(inDays[1]));
+    else if (inWeeks) key = addDays(today, 7 * Number(inWeeks[1]));
+  }
+
+  if (key === null) {
+    throw new ToolArgumentError(`Unknown due "${plain(due, 30)}". Use one of: today, tomorrow, day_after_tomorrow, a weekday (monday...), next_monday..., next_week, in_3_days, in_2_weeks, or YYYY-MM-DD.`);
+  }
+  if (key < today) throw new ToolArgumentError(`${key} is in the past. Ask the person for a date from today on.`);
+  if (key > addDays(today, DUE_MAX_DAYS_AHEAD)) throw new ToolArgumentError(`${key} is more than a year ahead. Ask the person for a nearer date.`);
+  return key;
+}
+
+/** "14:30", "2 pm", "9:15am" -> hour and minute; missing means 10:00. */
+export function resolveDueTime(time: string | undefined): { hour: number; minute: number } {
+  if (!time || time.trim() === '') return { ...DEFAULT_DUE_TIME };
+  const match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(time.trim());
+  if (!match) throw new ToolArgumentError(`Unknown time "${plain(time, 20)}". Use HH:MM (24-hour).`);
+  let hour = Number(match[1]);
+  const minute = match[2] ? Number(match[2]) : 0;
+  const meridiem = match[3]?.toLowerCase();
+  if (meridiem) {
+    if (hour < 1 || hour > 12) throw new ToolArgumentError(`Unknown time "${plain(time, 20)}". Use HH:MM (24-hour).`);
+    hour = (hour % 12) + (meridiem === 'pm' ? 12 : 0);
+  }
+  if (hour > 23 || minute > 59) throw new ToolArgumentError(`Unknown time "${plain(time, 20)}". Use HH:MM (24-hour).`);
+  return { hour, minute };
+}
+
+/** "Fri, 4 Dec 2026" for a YYYY-MM-DD key (no time zone arithmetic: it is a calendar date). */
+export function weekdayDate(key: string): string {
+  return new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).format(utcDate(key));
+}
 
 /**
  * A period, or explicit from/to dates, or the fallback. Explicit dates win

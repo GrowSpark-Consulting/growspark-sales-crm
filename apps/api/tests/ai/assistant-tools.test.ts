@@ -19,7 +19,7 @@ import {
 } from '../helpers/assistant.js';
 
 /**
- * AI Day 3: each of the eight read-only tools, called through the same runner
+ * AI Day 3: each of the assistant tools (none writes; propose_task only prepares a card, D179), called through the same runner
  * the assistant uses (validation, permission check, run). No AI involved.
  */
 
@@ -35,7 +35,7 @@ function expectNoPrivateData(json: string) {
 }
 
 describe('tool definitions', () => {
-  it('there are exactly the eight planned tools, each JSON schema in step with its Zod arguments', () => {
+  it('there are exactly the planned tools, each JSON schema in step with its Zod arguments', () => {
     expect(ASSISTANT_TOOLS.map((tool) => tool.name).sort()).toEqual([...ASSISTANT_TOOL_NAMES].sort());
     for (const tool of ASSISTANT_TOOLS) {
       const zodKeys = Object.keys((tool.args as unknown as { shape: Record<string, unknown> }).shape).sort();

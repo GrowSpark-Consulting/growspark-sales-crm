@@ -630,6 +630,34 @@ char_length(subject) <= 120), `email_templates_body_length_check`
 (char_length(body) BETWEEN 1 AND 2500). The API also caps each user at 50
 templates (`EMAIL_TEMPLATE_LIMIT`).
 
+## assistant_feedback (D180, migration `20261203120000_add_assistant_feedback`)
+
+A thumbs up or down on one assistant answer. Metadata only: there is no
+column for the question or the answer, and the request schema is strict, so
+text cannot reach the table. Not an audited business record (like
+`ai_usage_logs`); nothing references a rating. The route allows 60 ratings
+per person per hour, counted from this table.
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| id | uuid | NO | (client: uuid7) |
+| organization_id | uuid | NO | |
+| user_id | uuid | NO | |
+| rating | assistant_feedback_rating (enum) | NO | |
+| reason | assistant_feedback_reason (enum) | YES | (thumbs down only) |
+| question_length | integer | NO | |
+| tools_used | text[] | YES | (tool names, checked by packages/shared) |
+| created_at | timestamptz(3) | NO | now() |
+
+PK: id. Indexes: `assistant_feedback_organization_id_created_at_idx`
+(organization_id, created_at), `assistant_feedback_organization_id_user_id_created_at_idx`
+(organization_id, user_id, created_at). FKs: organization_id →
+organizations.id; user_id → users.id. CHECKs (hand-written):
+`assistant_feedback_question_length_check` (question_length BETWEEN 0 AND
+1000), `assistant_feedback_reason_check` (reason IS NULL OR rating = 'DOWN'),
+`assistant_feedback_tools_used_check` (tools_used IS NULL OR
+cardinality(tools_used) <= 9).
+
 ## Enum types
 
 | Enum (DB type name) | Values |
@@ -647,6 +675,8 @@ templates (`EMAIL_TEMPLATE_LIMIT`).
 | ai_feature | FOLLOW_UP, LEAD_SCORE, ASSISTANT |
 | ai_usage_status | OK, ERROR, RATE_LIMITED |
 | draft_language | ENGLISH, TAMIL, HINDI |
+| assistant_feedback_rating | UP, DOWN |
+| assistant_feedback_reason | WRONG_NUMBERS, NOT_HELPFUL, TOO_LONG, OTHER |
 
 Enum values themselves are not snake_cased (only the type names are, per the
 brief's "Enums mapped to snake_case type names").

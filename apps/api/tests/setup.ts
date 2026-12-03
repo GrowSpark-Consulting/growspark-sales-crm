@@ -46,7 +46,10 @@ beforeEach(resetIntakeRateLimiters);
 // per-test config override); reset it so one test can never leak into the next.
 const { fakeAiProvider } = await import('../src/modules/ai/provider/fake.js');
 const { setAiConfigOverride } = await import('../src/modules/ai/config.js');
+const { assistantRetry } = await import('../src/modules/ai/assistant/assistant.service.js');
 beforeEach(() => {
   fakeAiProvider.reset();
   setAiConfigOverride(null);
+  // The assistant's retry pause (D185): none in tests, so a retry costs no wall time.
+  assistantRetry.retryDelayMs = 0;
 });

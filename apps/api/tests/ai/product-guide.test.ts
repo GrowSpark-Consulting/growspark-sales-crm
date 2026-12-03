@@ -73,6 +73,13 @@ describe('product guide', () => {
     }
   });
 
+  it('places AI usage on the Audit Log page, not under Settings → Organisation (D188)', () => {
+    const audit = GUIDE_MODULES.find((module) => module.path === '/settings/audit-log')!;
+    const settings = GUIDE_MODULES.find((module) => module.path === '/settings')!;
+    expect(audit.what).toContain('AI usage');
+    expect(settings.what).not.toContain('AI usage');
+  });
+
   it('stays compact (about 3,000 tokens at most; ~4 characters a token)', () => {
     expect(PRODUCT_GUIDE.length).toBeLessThan(12_000);
   });
@@ -111,6 +118,9 @@ describe('system prompt', () => {
   });
 
   it('matches the reviewed snapshot (change it on purpose, then update the snapshot)', () => {
-    expect(prompt.slice(0, prompt.indexOf('PRODUCT GUIDE'))).toMatchSnapshot();
+    // Every rule, up to the guide's own heading (rule 2 also says "PRODUCT GUIDE", so not the first match).
+    const rulesEnd = prompt.lastIndexOf('\nPRODUCT GUIDE\n');
+    expect(rulesEnd).toBeGreaterThan(prompt.indexOf('ANSWER STYLE'));
+    expect(prompt.slice(0, rulesEnd)).toMatchSnapshot();
   });
 });

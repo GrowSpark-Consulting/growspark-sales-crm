@@ -3,8 +3,10 @@ import {
   PERMISSIONS,
   aiStatusResponseSchema,
   aiUsageResponseSchema,
+  assistantFeedbackRequestSchema,
   assistantRequestSchema,
   assistantResponseSchema,
+  type AssistantFeedbackRequest,
   type AssistantRequest,
   followUpRecipientQuerySchema,
   followUpRecipientResponseSchema,
@@ -42,6 +44,7 @@ import { scoreLead, scoreLeadsBatch } from './leadScore/lead-score.service.js';
 import { getLeadScoreSummary } from '../leads/leads.service.js';
 import { getAiUsageSummary } from './usage.js';
 import { askAssistant } from './assistant/assistant.service.js';
+import { recordAssistantFeedback } from './assistant/feedback.service.js';
 
 /**
  * /api/v1/ai/* (the plan says /api/ai/*; this API's convention is /api/v1).
@@ -264,9 +267,10 @@ export function registerAiRoutes(app: Application): void {
     },
   });
 
-  // AI Day 3 (D111, D134-D141): the read-only assistant. Needs ai:use; each
-  // tool then checks its own data permission. Nothing is stored except one
-  // metadata-only usage row per model call.
+  // AI Day 3 (D111, D134-D141; D178-D181): the assistant. Needs ai:use; each
+  // tool then checks its own data permission. It never writes: a proposed task
+  // is saved only by the person's confirmation through the activities API.
+  // Nothing is stored except one metadata-only usage row per model call.
   defineRoute({
     app,
     method: 'post',
@@ -277,6 +281,25 @@ export function registerAiRoutes(app: Application): void {
       try {
         const data = await askAssistant(req.ctx!, req.body as AssistantRequest);
         res.status(200).json(assistantResponseSchema.parse({ data }));
+      } catch (err) {
+        next(err);
+      }
+    },
+  });
+
+  // Thumbs up or down on an answer (D180). Not an AI call. The body is strict:
+  // a rating, an optional reason, the question's length and tool names only,
+  // never the question or the answer text. Limited per user per hour.
+  defineRoute({
+    app,
+    method: 'post',
+    path: '/api/v1/ai/assistant/feedback',
+    auth: PERMISSIONS.AI_USE,
+    validate: { body: assistantFeedbackRequestSchema },
+    handler: async (req, res, next) => {
+      try {
+        await recordAssistantFeedback(req.ctx!, req.body as AssistantFeedbackRequest);
+        res.status(204).end();
       } catch (err) {
         next(err);
       }

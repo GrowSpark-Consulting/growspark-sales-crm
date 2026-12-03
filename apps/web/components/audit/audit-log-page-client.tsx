@@ -10,12 +10,27 @@ import { useUserOptions } from "@/hooks/use-user-options";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { AiUsageCard } from "@/components/ai/ai-usage-card";
 import { useListUrlState } from "@/hooks/use-list-url-state";
 import { formatDate, formatTime } from "@/lib/format";
 import { auditActionLabel, auditEntityHref, shortId } from "@/lib/audit-presentation";
 
 const ANY = "ANY";
 
+/** The tab in the address (?tab=ai-usage), so it can be linked (D188). Anything else is Activity. */
+export const AUDIT_TABS = { activity: "activity", aiUsage: "ai-usage" } as const;
+type AuditTab = (typeof AUDIT_TABS)[keyof typeof AUDIT_TABS];
+
+export function auditTabFromParam(value: string | null): AuditTab {
+  return value === AUDIT_TABS.aiUsage ? AUDIT_TABS.aiUsage : AUDIT_TABS.activity;
+}
+
+/**
+ * /settings/audit-log (Admin only): two tabs, Activity (the audit list, the
+ * default) and AI usage (the same card that used to sit on Settings ->
+ * Organisation, D188). Staff are sent to /forbidden before either renders.
+ */
 export function AuditLogPageClient() {
   const router = useRouter();
   const { data: meData, isLoading: meLoading } = useMe();
@@ -31,6 +46,31 @@ export function AuditLogPageClient() {
     }
   }, [meLoading, me, router]);
 
+  const { searchParams, setParams } = useListUrlState();
+  const tab = auditTabFromParam(searchParams.get("tab"));
+
+  if (meLoading || !me || me.user.role !== ROLES.ADMIN) {
+    return null;
+  }
+
+  return (
+    <Tabs value={tab} onValueChange={(value) => setParams({ tab: value === AUDIT_TABS.aiUsage ? AUDIT_TABS.aiUsage : undefined })}>
+      <TabsList aria-label="Audit log views">
+        <TabsTrigger value={AUDIT_TABS.activity}>Activity</TabsTrigger>
+        <TabsTrigger value={AUDIT_TABS.aiUsage}>AI usage</TabsTrigger>
+      </TabsList>
+      <TabsContent value={AUDIT_TABS.activity}>
+        <AuditActivityList />
+      </TabsContent>
+      <TabsContent value={AUDIT_TABS.aiUsage}>
+        <AiUsageCard isAdmin />
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+/** The audit events list with its filters; mounted only on the Activity tab, so its query runs only there. */
+function AuditActivityList() {
   const { searchParams, page, pageSize, setParams } = useListUrlState();
   const action = searchParams.get("action") ?? "";
   const entityType = searchParams.get("entityType") ?? "";
@@ -50,10 +90,6 @@ export function AuditLogPageClient() {
   const { data: userOptions } = useUserOptions();
   const actors = userOptions?.data ?? [];
   const actorNames = new Map(actors.map((u) => [u.id, u.name]));
-
-  if (meLoading || !me || me.user.role !== ROLES.ADMIN) {
-    return null;
-  }
 
   const columns: DataTableColumn<AuditEventResponse>[] = [
     {

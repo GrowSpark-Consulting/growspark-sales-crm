@@ -10,6 +10,8 @@ export interface AiUsage {
   model: string;
   inputTokens: number | null;
   outputTokens: number | null;
+  /** Tokens the model spent thinking, when the vendor reports them (for timing logs only). */
+  thinkingTokens?: number | null;
 }
 
 export interface GenerateJsonRequest<T> {
@@ -71,6 +73,11 @@ export interface ChatWithToolsRequest {
   toolChoice?: AiToolChoice;
   temperature?: number;
   maxOutputTokens?: number;
+  /**
+   * "lowest": ask for the least thinking the model allows (the assistant, D185).
+   * Left out: the model's own default.
+   */
+  thinking?: 'lowest';
 }
 
 export type ChatWithToolsResult = (

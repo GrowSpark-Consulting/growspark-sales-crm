@@ -3,11 +3,15 @@ import {
   ASSISTANT_MAX_MESSAGES,
   ASSISTANT_PRIOR_ANSWER_MAX,
   ASSISTANT_TOOL_SOURCE_LABELS,
+  type AssistantBlock,
   type AssistantContext,
+  type AssistantFallbackReason,
   type AssistantLink,
   type AssistantLinkType,
+  type AssistantTaskProposal,
   type AssistantToolName,
 } from "@growspark/shared";
+import type { TaskCardState } from "@/lib/assistant-task";
 
 /**
  * Pure helpers for the assistant panel (AI Day 3, D147-D151). No React here,
@@ -17,10 +21,39 @@ import {
 
 /** "Ask <name>": the top-bar button, the launcher's label and aria-label. */
 export const ASK_LABEL = `Ask ${AI_ASSISTANT_NAME}`;
-/** The panel header's second line (D162): short, so it never truncates beside the header buttons. */
-export const ASSISTANT_SUBTITLE = "Read-only assistant";
+/**
+ * The panel header's second line (D162, D183): short, so it fits on one line
+ * beside the header buttons at the panel's width and on a phone.
+ */
+export const ASSISTANT_SUBTITLE = "Insights, answers and tasks";
+/**
+ * The empty panel's introduction (D183). Truthful: the assistant looks things
+ * up and explains, and the only thing it can prepare is a task, which nothing
+ * saves until the person confirms it on the card.
+ */
+export const ASSISTANT_GREETING =
+  "I can look up your leads, deals, pipeline, revenue and tasks, explain how to use the CRM, and add follow-up tasks for you once you confirm. Plain words are fine.";
 /** The loading line in the panel header and the waiting bubble (D160). */
 export const WORKING_LABEL = `${AI_ASSISTANT_NAME} is working on it`;
+
+/** The button under our own fallback answer that asks the same question again (D186). */
+export const TRY_AGAIN_LABEL = "Try again";
+/** What a screen reader hears for that button. */
+export const TRY_AGAIN_ARIA_LABEL = "Try again: ask the same question again";
+
+/**
+ * "Try again" shows under a fallback answer unless the AI limit was reached,
+ * where asking again at once would only be refused (D186).
+ */
+export function canTryAgain(turn: Pick<ChatTurn, "fallback" | "fallbackReason">): boolean {
+  return Boolean(turn.fallback) && turn.fallbackReason !== "limit";
+}
+
+/** A table with no rows or a chart with fewer than two points is not shown (D186). */
+export function blockHasData(block: AssistantBlock | null | undefined): block is AssistantBlock {
+  if (!block) return false;
+  return block.kind === "table" ? block.rows.length > 0 : block.points.length >= 2;
+}
 
 export interface ChatTurn {
   id: string;
@@ -30,6 +63,37 @@ export interface ChatTurn {
   toolsUsed?: AssistantToolName[];
   /** True when the server wrote the reply from tool results because the AI could not finish. */
   fallback?: boolean;
+  /** Why the AI could not finish (D186); the reply's first line already says it in words. */
+  fallbackReason?: AssistantFallbackReason | null;
+  /** One table or chart built by the server from real rows (D178). */
+  block?: AssistantBlock | null;
+  /** Up to three suggested next questions (D178); shown under the latest answer only. */
+  followUps?: string[];
+  /** A task to confirm on a card (D179); nothing is saved until the person clicks Create task. */
+  action?: AssistantTaskProposal | null;
+  /** The question's length, for feedback (D180): the text itself is never sent with a rating. */
+  questionLength?: number;
+  /**
+   * The task card's state (D190), kept here so it survives closing the panel
+   * and moving between pages. Absent until the card is first touched.
+   */
+  taskCard?: TaskCardState;
+  /** The thumbs state (D190), kept here for the same reason. */
+  feedback?: FeedbackState;
+}
+
+/** Thumbs up/down on one answer (D180, D190). "done" keeps the chosen rating selected. */
+export type FeedbackState =
+  | { kind: "idle" }
+  | { kind: "reason" }
+  | { kind: "sending"; rating: "UP" | "DOWN" }
+  | { kind: "done"; rating: "UP" | "DOWN" }
+  | { kind: "failed" };
+
+/** One answer's fields replaced, every other turn untouched; an id no longer in the list (New chat) changes nothing. */
+export function updateTurn(turns: ChatTurn[], id: string, patch: Partial<Pick<ChatTurn, "taskCard" | "feedback">>): ChatTurn[] {
+  if (!turns.some((turn) => turn.id === id)) return turns;
+  return turns.map((turn) => (turn.id === id ? { ...turn, ...patch } : turn));
 }
 
 const RECORD_PATHS: Record<AssistantLinkType, string> = {
@@ -54,8 +118,10 @@ export function recordHref(link: Pick<AssistantLink, "type" | "id">): string {
 
 /** "Sources: Leads, Deals" — tool names in the order used, as plain words. */
 export function sourcesLabel(tools: AssistantToolName[] | undefined): string | null {
-  if (!tools || tools.length === 0) return null;
-  const labels = [...new Set(tools.map((tool) => ASSISTANT_TOOL_SOURCE_LABELS[tool] ?? tool))];
+  // Preparing a task reads no data, so it is not a source (D179).
+  const data = (tools ?? []).filter((tool) => tool !== "propose_task");
+  if (data.length === 0) return null;
+  const labels = [...new Set(data.map((tool) => ASSISTANT_TOOL_SOURCE_LABELS[tool] ?? tool))];
   return `Sources: ${labels.join(", ")}`;
 }
 
@@ -127,6 +193,25 @@ export function parseReply(text: string): ReplyBlock[] {
   return blocks;
 }
 
+/** A run of answer text, with figures marked so they can be set in tabular numerals (D183). */
+export interface TextRun {
+  text: string;
+  figure?: true;
+}
+
+/** Money (₹ 2,50,000.00, Rs 500, $1,200), percentages (42%) and grouped numbers (1,20,000). */
+const FIGURE = /((?:₹|Rs\.?|INR|\$|€|£)\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?%|\d{1,3}(?:,\d{2,3})+(?:\.\d+)?)/g;
+
+/** Splits text so amounts, percentages and large numbers stand out a little; never changes the text. */
+export function splitFigures(text: string): TextRun[] {
+  const runs: TextRun[] = [];
+  text.split(FIGURE).forEach((part, index) => {
+    if (part === "") return;
+    runs.push(index % 2 === 1 ? { text: part, figure: true } : { text: part });
+  });
+  return runs;
+}
+
 // --- Starter questions (D150) -------------------------------------------------
 
 export type StarterIcon = "tasks" | "leads" | "deals" | "pipeline" | "revenue" | "record" | "guide";
@@ -141,6 +226,28 @@ const LEADS_TODAY: Starter = { question: "Which leads need attention today?", ic
 const DEALS_MONTH: Starter = { question: "Which deals close this month?", icon: "deals" };
 const REVENUE: Starter = { question: "How much revenue did we win last quarter?", icon: "revenue" };
 const PIPELINE: Starter = { question: "What is my pipeline worth by stage?", icon: "pipeline" };
+const HOT_LEADS: Starter = { question: "Show my hot leads", icon: "leads" };
+const SOURCES: Starter = { question: "Which lead sources converted best this quarter?", icon: "pipeline" };
+const OPEN_DEALS: Starter = { question: "Show my open deals", icon: "deals" };
+const DUE_TODAY: Starter = { question: "What's due today?", icon: "tasks" };
+const UPCOMING: Starter = { question: "Show my upcoming tasks", icon: "tasks" };
+const REVENUE_MONTHS: Starter = { question: "Show won revenue by month this year", icon: "revenue" };
+
+/** List pages get their own questions first (D183). */
+const PAGE_STARTERS: Record<string, readonly Starter[]> = {
+  "/leads": [LEADS_TODAY, HOT_LEADS, SOURCES],
+  "/deals": [DEALS_MONTH, OPEN_DEALS, PIPELINE],
+  "/tasks": [OVERDUE, DUE_TODAY, UPCOMING],
+  "/reports": [REVENUE, REVENUE_MONTHS, PIPELINE],
+};
+
+/** On a lead or deal page: a catch-up and a task for this record (D181, D179). */
+export function recordStarters(recordType: AssistantContext["recordType"]): Starter[] {
+  return [
+    { question: `Catch me up on this ${recordType}`, icon: "record" },
+    { question: "Add a follow-up task for tomorrow", icon: "tasks" },
+  ];
+}
 
 /** The general data starters, in order. */
 export const STARTER_QUESTIONS: readonly Starter[] = [OVERDUE, LEADS_TODAY, DEALS_MONTH, PIPELINE];
@@ -167,17 +274,14 @@ export function recordContextFromPath(pathname: string): AssistantContext | null
   return { recordType: match[1] === "leads" ? "lead" : "deal", recordId: match[2]!.toLowerCase() };
 }
 
-/** The page's own question first, then the general set, without repeats. */
+/** The page's own questions first, then the general set, without repeats. */
 export function startersForPath(pathname: string): Starter[] {
   const record = recordContextFromPath(pathname);
-  let first: Starter | null = null;
-  if (record) first = { question: `Tell me about this ${record.recordType}`, icon: "record" };
-  else if (pathname === "/leads") first = LEADS_TODAY;
-  else if (pathname === "/deals") first = DEALS_MONTH;
-  else if (pathname === "/tasks") first = OVERDUE;
-  else if (pathname === "/reports") first = REVENUE;
-  const rest = STARTER_QUESTIONS.filter((starter) => starter.question !== first?.question);
-  return (first ? [first, ...rest] : [...rest]).slice(0, DATA_STARTER_COUNT);
+  const path = pathname.replace(/\/+$/, "") || "/";
+  const first: readonly Starter[] = record ? recordStarters(record.recordType) : (PAGE_STARTERS[path] ?? []);
+  const seen = new Set(first.map((starter) => starter.question));
+  const rest = STARTER_QUESTIONS.filter((starter) => !seen.has(starter.question));
+  return [...first, ...rest].slice(0, DATA_STARTER_COUNT);
 }
 
 // --- Small helpers ----------------------------------------------------------------

@@ -1335,7 +1335,7 @@ describe("AiUsageCard", () => {
     expect(screen.getByText(/30 calls per person per hour, 400 per day/)).toBeTruthy();
   });
 
-  it("renders nothing for a non-admin (no request is made) or an unexpected response", async () => {
+  it("renders nothing for a non-admin (no request is made)", async () => {
     const fetchMock = vi.fn(() => Promise.resolve(jsonResponse(200, { data: [] })));
     vi.stubGlobal("fetch", fetchMock);
     const { container } = renderCard(false);
@@ -1343,11 +1343,15 @@ describe("AiUsageCard", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("renders nothing when the usage request fails", async () => {
+  it("shows one calm line, not a broken card, when the request fails or the response is unexpected (D188)", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(jsonResponse(403, { error: { code: "FORBIDDEN", message: "no" } }))));
-    const { container } = renderCard();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(container.innerHTML).toBe("");
+    const first = renderCard();
+    expect(await screen.findByTestId("ai-usage-unavailable")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+    first.unmount();
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(jsonResponse(200, { data: [] }))));
+    renderCard();
+    expect(await screen.findByTestId("ai-usage-unavailable")).toBeTruthy();
   });
 });
 

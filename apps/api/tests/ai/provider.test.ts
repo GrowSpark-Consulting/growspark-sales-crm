@@ -42,7 +42,7 @@ describe('Gemini adapter: generateJson (fake client, no network)', () => {
     const result = await provider.generateJson({ system: 'SYS', prompt: 'PROMPT', schema, temperature: 0.4, maxOutputTokens: 500 });
 
     expect(result.data).toEqual({ subject: 'Hello', body: 'World' });
-    expect(result.usage).toEqual({ model: 'test-model', inputTokens: 120, outputTokens: 45 });
+    expect(result.usage).toEqual({ model: 'test-model', inputTokens: 120, outputTokens: 45, thinkingTokens: null });
     const params = generateContent.mock.calls[0]![0];
     expect(params.model).toBe('test-model');
     expect(params.contents).toBe('PROMPT');
@@ -53,7 +53,7 @@ describe('Gemini adapter: generateJson (fake client, no network)', () => {
   it('reports null tokens when the vendor sends no usage data', async () => {
     const { client } = clientReturning({ text: '{"subject":"a","body":"b"}' });
     const provider = createGeminiProvider({ client, model: 'm', timeoutMs: 1000 });
-    expect((await provider.generateJson({ system: 's', prompt: 'p', schema })).usage).toEqual({ model: 'm', inputTokens: null, outputTokens: null });
+    expect((await provider.generateJson({ system: 's', prompt: 'p', schema })).usage).toEqual({ model: 'm', inputTokens: null, outputTokens: null, thinkingTokens: null });
   });
 
   it('tolerates a ```json fence around the answer', async () => {
@@ -144,7 +144,7 @@ describe('Gemini adapter: chatWithTools (fake client, no network)', () => {
         { name: 'list_deals', args: { status: 'open' } },
         { name: 'list_leads', args: {} },
       ],
-      usage: { model: 'm', inputTokens: 10, outputTokens: 3 },
+      usage: { model: 'm', inputTokens: 10, outputTokens: 3, thinkingTokens: null },
     });
     const config = generateContent.mock.calls[0]![0].config!;
     expect(config.systemInstruction).toBe('SYS');

@@ -43,7 +43,10 @@ export const GUIDE_MODULES: readonly GuideModule[] = [
     path: '/tasks',
     who: 'Everyone',
     what: 'Tasks, calls and meetings. Tabs Open, Overdue (due before today), Done. "Assigned to" shows yours by default, Everyone, or one colleague. Filters for type, priority and due dates. Complete or Cancel from the list.',
-    howTo: ['Add a task: open the lead, company, contact or deal > Timeline tab > Add activity > pick Task, Call, Meeting or Note > subject, due date, assignee > Save activity.'],
+    howTo: [
+      'Add a task: open the lead, company, contact or deal > Timeline tab > Add activity > pick Task, Call, Meeting or Note > subject, due date, assignee > Save activity.',
+      `Or ask ${AI_ASSISTANT_NAME}, e.g. "add a follow-up task for tomorrow" on a lead or deal page: check the card, then Create task.`,
+    ],
   },
   {
     name: 'Leads',
@@ -128,14 +131,14 @@ export const GUIDE_MODULES: readonly GuideModule[] = [
     name: 'Audit Log',
     path: '/settings/audit-log',
     who: 'Admin only',
-    what: 'Who changed what and when (users, archives, conversions, deal outcomes, quotations, settings, imports, API keys, scores). Filter by action, record type, person and date. Never shows passwords or keys.',
+    what: 'Who changed what and when (users, archives, conversions, deal outcomes, quotations, settings, imports, API keys, scores). Filter by action, record type, person and date. Never shows passwords or keys. A second tab, AI usage, shows AI calls by feature (today and last 7 days), failed or blocked calls, assistant ratings and the limits.',
     howTo: [],
   },
   {
     name: 'Settings',
     path: '/settings',
     who: 'Everyone (Staff see only My profile)',
-    what: 'My profile (your details, Change password) for everyone. Admins also get Organisation (name, GSTIN, address and contacts printed on quotation PDFs; INR and India time are fixed), Lead sources (add, rename, deactivate, reorder; Website, Manual and Import are fixed), Pipeline stages (add, rename, probability, reorder, delete only if never used; Won and Lost stay last), and an AI usage card.',
+    what: 'My profile (your details, Change password) for everyone. Admins also get Organisation (name, GSTIN, address and contacts printed on quotation PDFs; INR and India time are fixed), Lead sources (add, rename, deactivate, reorder; Website, Manual and Import are fixed), Pipeline stages (add, rename, probability, reorder, delete only if never used; Won and Lost stay last).',
     howTo: ['Change your password: Settings > My profile > Change password. You are signed out on other devices.'],
   },
 ];
@@ -165,7 +168,7 @@ Score 0-100 on the lead page: Hot 70-100, Warm 40-69, Cold 0-39. It is a rules s
 AI FEATURES (only when AI is switched on)
 - Draft with ${AI_ASSISTANT_NAME} (lead and deal pages): New follow-up, or Reply to customer (paste their message; contact details are removed first). Email or WhatsApp, a purpose, tone and language (English, Tamil or Hindi), three subject suggestions, quick edits (Shorter, More formal, Friendlier, Add urgency, or Change it to...), saved templates, Copy, Open in mail or WhatsApp, Log as activity, and a suggested next follow-up date that becomes a task only when you confirm. The CRM never sends anything.
 - Lead scoring: see LEAD SCORE.
-- ${AI_ASSISTANT_NAME} (this assistant): the Ask ${AI_ASSISTANT_NAME} button in the top bar, the floating button at the bottom right (on a lead or deal page it says "Ask about this lead/deal"), or Ctrl+J (Cmd+J on a Mac). Answers questions about your CRM data and how to use the app; on a lead or deal page it can tell you about that record. Read-only: it cannot create, change or delete anything.
+- ${AI_ASSISTANT_NAME} (this assistant): the Ask ${AI_ASSISTANT_NAME} button in the top bar, the floating button at the bottom right (on a lead or deal page it says "Ask about this lead/deal"), or Ctrl+J (Cmd+J on a Mac). Answers questions about your CRM data and how to use the app, with a table or a small chart when it helps (Show data lists the numbers) and suggested next questions. On a lead or deal page, "Catch me up" summarises its status, latest activities, open tasks, quotation and a next step. It can prepare a follow-up task: a card shows the title and date to edit, and nothing is saved until you click Create task. It never changes anything else; for other changes it tells you where to go. The microphone (Chrome or Edge) types what you say in English, Hindi or Tamil; you still press Send. Thumbs up or down rates an answer (only the rating is kept, never your question).
 
 NOT IN THIS VERSION
 No forgot-password email, no emails at all, no product catalogue, no Excel import (save as CSV), no custom fields or saved filters, no PDF reports, no calendar view, no bulk edit or bulk reassign (only bulk AI scoring), no notification settings.`;

@@ -10,7 +10,6 @@ import { updateOrganizationSchema, type OrganizationResponse, type UpdateOrganiz
 import { apiPatch } from "@/lib/api-client";
 import { handleApiFormError } from "@/lib/handle-form-error";
 import { SETTINGS_QUERY_KEY_ROOT, useOrganizationSettings, useRequireAdmin } from "@/hooks/use-settings";
-import { AiUsageCard } from "@/components/ai/ai-usage-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PhoneInput } from "@/components/ui/phone-input";
@@ -68,18 +67,13 @@ const SECTIONS: { title: string; fields: { name: FieldName; label: string; requi
   },
 ];
 
-/** /settings/organization — Admin only. These details are printed in every quotation PDF header (D84). */
+/** /settings/organization — Admin only. These details are printed in every quotation PDF header (D84). AI usage moved to the Audit log page (D188). */
 export function OrganizationSettingsPageClient() {
   const isAdmin = useRequireAdmin();
   const query = useOrganizationSettings(isAdmin);
   if (!isAdmin) return null;
   if (query.isLoading || !query.data) return <Skeleton className="h-96 w-full max-w-3xl" />;
-  return (
-    <div className="space-y-6">
-      <OrganizationForm org={query.data.data} />
-      <AiUsageCard isAdmin={isAdmin} />
-    </div>
-  );
+  return <OrganizationForm org={query.data.data} />;
 }
 
 function OrganizationForm({ org }: { org: OrganizationResponse }) {

@@ -193,6 +193,19 @@
 @keyframes gs-aira-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes gs-aira-welcome-in { from { opacity: 0; transform: translateY(12px) scale(0.97); } to { opacity: 1; transform: none; } }
 
+/* Rich answers, the task card and voice input (D178, D179, D182). Once only,
+   except the listening ring, which pulses gently while the microphone is on.
+   Each class is left off under prefers-reduced-motion (the chart is then drawn
+   at once and the ring stays still). */
+.gs-aira-bar-grow { transform-box: fill-box; transform-origin: left center; animation: gs-aira-bar-grow 420ms ease-out both; }
+.gs-aira-line-draw { stroke-dasharray: 1; animation: gs-aira-line-draw 700ms ease-out both; }
+.gs-aira-pop { animation: gs-aira-pop 240ms ease-out both; }
+.gs-aira-listen { animation: gs-aira-listen 1.6s ease-in-out infinite; }
+@keyframes gs-aira-bar-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes gs-aira-line-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes gs-aira-pop { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: none; } }
+@keyframes gs-aira-listen { 0%, 100% { opacity: 0.35; transform: scale(1); } 50% { opacity: 0.9; transform: scale(1.12); } }
+
 /* The mascot's expressions (D154, D160, D164), in the SVG's own 48-unit
    grid: a ~200ms blink about every 6 seconds (or once, on arrival); the
    antenna dot breathes (opacity 0.55 to 1, 3s) as a quiet "online" signal and

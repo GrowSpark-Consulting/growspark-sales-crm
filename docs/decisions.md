@@ -6395,3 +6395,348 @@ chooser (D115) and the WhatsApp link are unchanged.
   email addresses removed (they were not before in drafting), so a note like
   "Called +91 98450 12345" reaches the model as "Called [phone]".
 - D156's hover lift is fixed as a side effect (D166).
+
+## D178 — Aira: tables, charts and follow-up chips in the same answer call (2026-12-03)
+
+- **No extra AI call.** Each lookup tool builds candidate displays from its
+  own rows (`apps/api/src/modules/ai/assistant/blocks.ts`): `list_leads`,
+  `list_deals`, `list_tasks` a table; `lead_stats` a bar chart (and a table
+  for sources); `pipeline_summary` a bar chart of open value by stage and a
+  table; `revenue_summary` a line chart by month and a table. The service
+  numbers them `b1`, `b2`… across the question and adds
+  `display: [{ id, shows }]` to the tool result the model reads.
+- The model ends its answer with one trailer,
+  `<answer_meta>{"show":"b1","follow_ups":["…"]}</answer_meta>`, parsed
+  leniently (`answer.ts`: the last trailer wins, code fences and broken JSON
+  are tolerated, the tag is always stripped from the reply). A missing
+  trailer simply means no display and no chips. JSON mode was not used, so
+  plain answers and the existing prompt rules keep working.
+- **Exactly one display per answer**, and only one a tool offered: an unknown
+  id shows nothing. Every name and figure in a table or chart is the tool
+  result's own string (`display` for charts, e.g. "₹ 2,50,000.00"); the
+  numeric `value` is used only to size marks. At most 10 rows
+  (`ASSISTANT_BLOCK_ROW_MAX`) with "Showing 10 of 12 deals."; bar charts at
+  most 10 points, line charts 24; a chart needs at least two points.
+- Our own fallback answer (AI failed after a lookup) shows the last display
+  offered, and no chips.
+- Follow-ups: at most 3 (`ASSISTANT_FOLLOW_UP_MAX`), 2–80 characters, no
+  markup, URLs or duplicates, never the question itself. Shown only under the
+  latest answer, never while loading or beside an error card.
+- Web: `components/ai/aira-blocks.tsx`. Table: `bg-surface-sunken` header,
+  numbers right-aligned in tabular figures, the first cell links to the record
+  ("View lead: …" for screen readers) and closes the panel. Charts: plain SVG,
+  single series in `--data-1`, text in the ink tokens, horizontal bars with
+  the value at the tip, a 2px line with an end dot and selective labels
+  (latest and peak), native per-mark tooltips, `role="img"` with an
+  aria-label that reads every point, and a **Show data** toggle with the exact
+  table. Bars grow and the line draws in once; neither under reduced motion.
+
+## D179 — Aira prepares tasks; only the person's click saves one (2026-12-03)
+
+- New tool `propose_task` (allowed with `activities:write`; otherwise the
+  model is told kindly that this role cannot create tasks, and no card is
+  shown). It **writes nothing**: it validates, resolves the due words, checks
+  the linked record (read permission and organisation) and returns a
+  proposal; the response carries it as `action`.
+- Due words are resolved by our code in the organisation's time zone
+  (`resolveDueDay`, `resolveDueTime` in `format.ts`): today, tomorrow,
+  day_after_tomorrow, a weekday (the next one, never today), next_<weekday>
+  (that day next week, weeks from Monday), next_week (next Monday),
+  in_N_days, in_N_weeks, or YYYY-MM-DD; 10:00 unless a time is given; past or
+  more than 366 days ahead is refused with a message the model relays. The
+  prompt maps Hindi and Tamil phrases (kal, parso, somvar, naalaikku,
+  திங்கட்கிழமை…) to these words.
+- The task links to the record on the current page (already verified, D150)
+  unless the model names one; leads, deals, contacts and companies are all
+  allowed, like activities. It is assigned to the person asking.
+- Web: `components/ai/aira-task-card.tsx`. Title, date and time are editable;
+  the linked record is a chip; the trust line reads "Nothing is saved until
+  you confirm." Only **Create task** calls the existing
+  `POST /api/v1/activities` (type TASK, the record's id field, `dueAt`
+  computed from the organisation's time zone in `lib/assistant-task.ts`, not
+  the browser's), with the person's own session; success links to My Tasks;
+  **Cancel** says nothing was saved. A 403 says the role cannot create tasks.
+- "Sources" under an answer leaves `propose_task` out: it reads no data.
+
+## D180 — Thumbs up/down on answers, metadata only (2026-12-03)
+
+- Migration `20261203120000_add_assistant_feedback`: table
+  `assistant_feedback` (organisation, user, rating UP/DOWN, optional reason
+  WRONG_NUMBERS/NOT_HELPFUL/TOO_LONG/OTHER for DOWN only, question length,
+  tool names, created_at) with CHECKs mirroring the Zod schema. **No question
+  or answer text**: `assistantFeedbackRequestSchema` is `.strict()`, so a
+  `question` or `answer` key is a 422. Applied to `crm_test` only.
+- `POST /api/v1/ai/assistant/feedback` (`ai:use`, 204). 60 ratings per person
+  per hour (`ASSISTANT_FEEDBACK_HOURLY_LIMIT`), counted from the table, like
+  the AI limits (D113). Not an AI call (no usage row) and not audited, like
+  the usage log.
+- `GET /ai/usage` adds `feedback: { up, down }` for the last 7 days; the admin
+  AI usage card shows it in one line.
+- Web: `components/ai/aira-feedback.tsx`, beside Copy. Quiet: visible when
+  the answer is hovered or focused and always where there is no hover.
+  Thumbs down offers the four reasons and Skip; then "Thanks for the
+  feedback."
+
+## D181 — "Catch me up": a fuller get_record, with redacted note snippets (2026-12-03)
+
+- `get_record` gains `detail: "summary" | "catch_up"`. A catch-up returns up
+  to 6 recent activities **with the start of their notes** (160 characters),
+  open tasks with an `overdue` flag, open and overdue counts, the last
+  completed call or meeting, and for a deal the latest quotation (number,
+  status as the CRM shows it, valid until, total) when the role may read
+  quotations.
+- **This amends D135** ("never notes"): activity notes are useful for a
+  catch-up, so they are sent, but only after `redactContactDetails` (emails
+  and phones become `[email]` / `[phone]`), clipped and wrapped as untrusted
+  data. A lead's own requirement and notes fields are still never sent.
+- Permissions as before: no `activities:read` → "Not shown"; no
+  `quotations:read` → "Not shown"; another organisation's id → not found.
+- The prompt has a CATCH-UP ANSWERS section (status/stage, latest, open
+  tasks, quotation, "Suggested next step:"). Record pages offer "Catch me up
+  on this lead/deal" and "Add a follow-up task for tomorrow".
+
+## D182 — Voice input in the composer, the browser does the recognition (2026-12-03)
+
+- A microphone button using the browser's SpeechRecognition
+  (`webkitSpeechRecognition` in Chrome and Edge); hidden where the browser has
+  none. No dependency, no server change: the CRM never receives audio.
+- A small EN / HI / TA picker (en-IN, hi-IN, ta-IN), remembered in
+  `localStorage` (`growspark.airaVoiceLanguage`, in try/catch; unknown or
+  blocked → English).
+- Interim results fill the question box live after any text already typed;
+  nothing is sent until the person presses Send. A second click or Esc stops
+  listening (Esc does not close the panel while listening). Friendly lines
+  for a blocked microphone, silence, no microphone and no network. While
+  listening: a quiet pulsing ring (still under reduced motion) and
+  "Listening…" as the placeholder. The tooltip says the browser turns speech
+  into text and the assistant only gets the text.
+
+## D183 — Truthful copy and answer polish (2026-12-03)
+
+- Header subtitle `ASSISTANT_SUBTITLE` = "Insights, answers and tasks" (one
+  line at 440px and on phones; the working line still replaces it). Greeting
+  `ASSISTANT_GREETING`: "I can look up your leads, deals, pipeline, revenue and
+  tasks, explain how to use the CRM, and add follow-up tasks for you once you
+  confirm. Plain words are fine."
+- Every "read-only" / "never changes your data" claim in user-facing copy
+  (panel, README, USER-GUIDE, product guide, prompt, code comments) now says
+  what is true: the assistant never changes anything without a confirmation
+  card the person approves. A web test scans for the old claims.
+  Historical entries in this file and in PROJECT-STATE are left as written.
+- Answers: amounts, percentages and grouped numbers are set in semibold
+  tabular figures (`splitFigures`, text unchanged). List pages get their own
+  starters (Leads, Deals, Tasks, Reports). The product guide describes the
+  new abilities in one bullet plus one line under My Tasks (about 10,100
+  characters); how-to questions remain one call with no tools.
+
+## D184 — D178–D183: where the build differs from the request (2026-12-03)
+
+- Extras come in a tagged trailer on the answer text, not a JSON response
+  mode: the existing text answers, fallbacks and tests keep working, and a
+  model that forgets the trailer just shows no display or chips.
+- Our fallback answer shows the last display a tool offered (real rows),
+  rather than none.
+- Tasks may link to a contact or company as well as a lead or deal (the
+  activities API allows all four).
+- A plain weekday ("Monday") means the next one, never today; "next Monday"
+  means Monday of next week.
+- The feedback rate limit (60/hour/person) is counted from the table, not an
+  in-memory limiter, and feedback writes no audit row.
+- Catch-up sends redacted activity note snippets (amends D135, see D181).
+- A bug found while testing: an explicit date ("2026-12-20") was mangled by
+  the word normaliser and refused; fixed before release.
+
+## D185 — Aira speed: timing logs, lowest thinking, parallel lookups, one retry (2026-12-03)
+
+- **Timing log.** Every assistant request logs one `info` line,
+  `assistant request timing`, with `assistantTiming`: `outcome`
+  (answered / fallback / error), `totalMs`, `providerCalls`, `providerMs`,
+  `toolRounds`, `toolCalls`, `toolMs`, `retries`, summed `tokens`
+  (input, output, thinking), `failure` and `httpStatus`, plus per-call
+  entries (round, attempt, `ms` for the whole call including our limit checks
+  and usage row, `providerMs` for the vendor call alone, ok, failure class,
+  status, tokens) and per-tool entries (round, tool, ms, outcome). Metadata
+  only: never the question, the answer, tool arguments or record data; a tool
+  name the model made up is logged as `unknown`
+  (`apps/api/src/modules/ai/assistant/timing.ts`).
+- **Failure classes**: timeout, quota (429), overloaded (503), org_busy and
+  rate_limited (our own limits, no vendor call), bad_output, other.
+  `mapGeminiError` already kept the vendor status; a 503 stays
+  `AI_PROVIDER_ERROR` with `providerStatus` 503.
+- **Thinking.** There was no thinking setting on any call. Google's docs list
+  `gemini-3.5-flash-lite` (the configured model, D106) and the
+  `gemini-3.1-flash-lite` backup with levels minimal/low/medium/high and
+  **minimal as the default**, so thinking was already as low as it goes. The
+  assistant now sends `thinkingConfig: { thinkingLevel: "minimal" }`
+  (`ChatWithToolsRequest.thinking: "lowest"`) so that stays pinned. Drafts and
+  lead scores (`generateJson`) keep the model default, unchanged. If a model
+  refuses the setting (a 400 whose message names thinking), the adapter asks
+  once more without it and stops sending it for that process. Thinking token
+  counts (`thoughtsTokenCount`) are read into the usage for the log only.
+- **Parallel lookups.** The calls of one round run with `Promise.all`; each
+  keeps its own argument and permission check; results go back in the
+  model's order (display ids stay stable). Still at most 5 calls per round and
+  4 rounds. The prompt now says to ask for several lookups in one turn.
+- **One retry.** A 503 or a timeout is retried once per question after 800 ms,
+  only if the time so far + the pause + one full `AI_TIMEOUT_MS` call still fit
+  inside the question's existing worst case (`AI_TIMEOUT_MS` × 5 calls), so a
+  retry never makes a question slower than it could already be. A 429 is never
+  retried. The retry is a normal call: limit-checked and one usage row.
+- **Prompt and schemas trimmed** without changing rules: the period
+  explanation moved from four tool parameters into one prompt line; owner
+  parameter descriptions shortened (the prompt's "mine = me" rule covers it);
+  `search_records`, `get_record.detail` and `propose_task` descriptions
+  de-duplicated against the prompt; "no tables… never draw a table" and the
+  catch-up's repeat of the untrusted-data rule merged. Prompt + tool schemas:
+  26,189 → 25,106 characters (about 6,550 → 6,280 tokens per call). The
+  product guide (10,066 characters) is untouched: it is what lets how-to
+  questions skip tools. The prompt snapshot test now covers every rule up to
+  the guide's heading (it used to stop at rule 2, which also says "PRODUCT
+  GUIDE").
+
+## D186 — Aira fallback: honest wording, Try again, no empty displays (2026-12-03)
+
+- The response gains `fallbackReason` (busy / slow / limit / error; null when
+  not a fallback). The reply's first line comes from
+  `ASSISTANT_FALLBACK_LEAD` in `packages/shared/src/ai.ts` (the one copy):
+  "I could not finish that one, the AI service was busy / took too long / has
+  reached its usage limit for now / had a problem. Here is what I found:".
+  busy = 503 or our per-minute guard; slow = timeout; limit = 429 quota or our
+  hourly/daily limit; error = anything else (including bad output). The old
+  "AI could not finish, so this is a summary" line is gone.
+- **Try again** (`TRY_AGAIN_LABEL` in `lib/assistant-presentation.ts`) under
+  the latest fallback answer removes that answer and sends the same
+  conversation, ending with the same question, again. Not shown after a usage
+  limit (asking again at once would only be refused).
+- **No empty displays**: a table with no rows or a chart with fewer than two
+  points is never offered to the model (`blockHasData` in `blocks.ts`) and
+  never drawn by the panel (`blockHasData` in the web helpers and
+  `AssistantBlockView`).
+- **Plain empty answers**: `list_deals`, `list_leads` and `list_tasks` write a
+  plain sentence when nothing matches ("No open deals are expected to close
+  this month.", "You have no overdue tasks.", "No leads match what was
+  asked."), used as the fallback line and, for deals, as the model's
+  `count_text`, instead of "Deals (0, ₹0.00): none.".
+
+## D187 — D185–D186: where the build differs from the request (2026-12-03)
+
+- Four fallback wordings, not three: "had a problem" for failures that are
+  not busy, slow or a limit, rather than calling them "busy".
+- The limit wording says "has reached its usage limit for now", not "today's
+  limit": a Gemini 429 is often the per-minute quota, and our own limit is
+  hourly as well as daily.
+- No Try again after a usage limit.
+- The retry budget is the question's existing worst case (5 × AI_TIMEOUT_MS),
+  as there was no separate total budget; one retry per question, not per call.
+- The thinking change is a pin, not a speed-up: the configured model already
+  defaulted to minimal thinking. The timing log is the tool for finding where
+  the time actually goes.
+
+## D188 — AI usage moves to Settings → Audit log, as a second tab (2026-12-03)
+
+- The AI usage card (D113, D180) is no longer on Settings → Organisation,
+  which is about the details printed on quotations. It is now the **AI
+  usage** tab of `/settings/audit-log`, next to **Activity** (the existing
+  audit list, the default). Both are about "what happened in this
+  organisation", and both are Admin only.
+- The tab is in the address: `?tab=ai-usage`; any other value, or none, is
+  Activity. Choosing Activity removes the parameter. It uses the existing
+  underline `Tabs` component (Radix: arrow keys move between tabs, the tab
+  list is labelled "Audit log views"). Each tab's content mounts only while
+  it is chosen, so the audit list query does not run on the AI usage tab and
+  `GET /ai/usage` does not run on Activity.
+- Same component (`AiUsageCard`), same `GET /api/v1/ai/usage`, no API
+  change. Staff opening `/settings/audit-log?tab=ai-usage` get the page's
+  existing behaviour, a redirect to `/forbidden`, and the usage is never
+  requested.
+- Because the card is now a tab's whole content, it shows a skeleton while
+  loading and one calm line ("AI usage could not be loaded right now.") on
+  a failed or unexpected response, instead of rendering nothing (which would
+  leave an empty tab).
+- The Settings tile reads "Who changed what, and when. Also AI usage." The
+  README AI section, USER-GUIDE §13 and the assistant's product guide (Audit
+  Log entry; removed from the Settings entry) say where it is. Older session
+  log entries in PROJECT-STATE that say "Settings → Organisation" are
+  history and are left as written.
+
+## D189 — A task Aira prepares is called "Follow up with <record name>" by default (2026-12-03)
+
+- `propose_task`'s `title` is now optional. Without one, or with a title
+  that says nothing beyond a follow-up ("Follow up", "follow-up",
+  "Followup", "Follow up task", "A follow-up.", "Task", "Reminder"), the card
+  reads **"Follow up with <name>"**: the lead's, contact's or company's
+  name, or the deal's title, as `recordLabels` already resolves it. Any
+  other title from the person's words is kept ("Follow up call", "Send the
+  revised proposal").
+- `taskTitle()` in `tools.ts` clips to `ASSISTANT_TASK_TITLE_MAX - 1` before
+  `plain()` adds its "…", so the title always fits the 120-character schema.
+  (The previous `plain(title, 120)` could return 121 characters for a very
+  long title; fixed in passing.)
+- The tool's `title` description now says to give one only when the person
+  said what the task is about. The card still lets the person edit it.
+
+## D190 — Task card and thumbs state live on the conversation; one task per confirm (2026-12-03)
+
+- **Bug**: closing the panel unmounts its content (Radix Dialog), and the
+  card's state lived in the card, so a created task's card came back as an
+  editable "Create task" card after reopening, which allowed a duplicate.
+- The card's state is now on the answer it belongs to,
+  `ChatTurn.taskCard` (`TaskCardState` in `lib/assistant-task.ts`):
+  editing (with the person's edits and any problem), duplicate (asking
+  before a second one), creating, created (task id, confirmed title, date,
+  time), failed (the form again, with the reason), cancelled. The card is
+  controlled: it renders that state and reports changes through
+  `onChange`; `AiraAssistant` stores them with `updateTurn`. The turns
+  already survive closing the panel and moving between pages (the assistant
+  is mounted in the app shell); a page refresh or **New chat** clears them.
+- A created card never offers Create task again; it shows "Task created for
+  <day>, <time>: <title>." and **Open My Tasks**. A cancelled card shows a
+  quiet "Cancelled. No task was created." Typed title, date and time edits
+  survive closing and reopening.
+- A request still in flight when the panel closes finishes and updates the
+  conversation, so the reopened card shows the result.
+- An answer arriving is now appended to the current turns
+  (`setTurns(current => …)`), not to the history captured when the question
+  was sent, so a card created while the next answer loads is not reset by
+  it. The auto-scroll effect follows `turns.length`, so card or thumbs
+  changes do not move the reader.
+- **Double creation guard**: the button is disabled while creating
+  (`aria-busy`), and a ref ignores a second click before that renders. The
+  activities API has no idempotency key, so before creating, the card asks
+  `GET /api/v1/activities` for open TASKs assigned to this person, due at
+  that exact moment, linked to the same record (`duplicateCheckPath`), and
+  `findRecentDuplicate` looks for one this person created in the last 10
+  minutes with the same title (case and outer spaces ignored). If found:
+  "A task like this already exists, create another?" with **Create
+  another** and **Go back**. If that check itself fails, creation goes ahead
+  (the check is a convenience, not a gate). Client-side only: no API change.
+- **Thumbs**: the same, `ChatTurn.feedback`. After a rating the chosen thumb
+  stays shown as selected ("You rated this a good/bad answer") with "Thanks
+  for the feedback.", after reopening too; a rating is sent once per answer.
+
+## D191 — Task card date and time fit (2026-12-03)
+
+- The time column was a fixed 7rem and cut "10:00 AM" off. The card is now a
+  CSS container (`@container`, Tailwind 4.3.5 native): below 20rem of card
+  width (phones) date and time stack full width; from 20rem (the 440px
+  panel) they sit side by side with a 9rem time column, and the time input
+  has a minimum width of 8.5rem. Only tokens already used by the card.
+
+## D192 — D188–D191: where the build differs from the request (2026-12-03)
+
+- The AI usage card gained a loading skeleton and a failure line: on a tab
+  of its own, rendering nothing would leave a blank page.
+- A Staff user on `?tab=ai-usage` is redirected to `/forbidden`, the page's
+  existing behaviour for Staff (one of the two outcomes the request allowed).
+- No idempotency key exists for `POST /activities`, so the duplicate guard
+  is a client-side check through the existing list endpoint, not a server
+  change; it matches the exact due moment, not a time range.
+- "failed" is a card state of its own (the form with the reason), as asked;
+  the duplicate question is an extra state.
+- Generic titles the model sends anyway ("Follow up", "Task"…) are also
+  replaced by "Follow up with <name>", since the model tends to fill a title
+  in even when the person gave none.
+- The created card also shows the confirmed title.
+- The product-guide snapshot covers the prompt only up to the guide's
+  heading, so it did not change; a new test checks that the guide places AI
+  usage under Audit Log and not under Settings.

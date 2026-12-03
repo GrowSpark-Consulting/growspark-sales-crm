@@ -25,6 +25,7 @@ export type FakeBehaviour =
   | { kind: 'timeout' }
   | { kind: 'busy' } // the vendor's own 429
   | { kind: 'error' }
+  | { kind: 'overloaded' } // the vendor's own 503
   /** `providerContent` mimics a vendor's raw model turn, to prove the loop sends it back unchanged. */
   | { kind: 'tool_calls'; calls: AiToolCall[]; providerContent?: unknown }
   | { kind: 'text'; text: string };
@@ -41,6 +42,8 @@ export interface FakeCallRecord {
   toolChoice?: AiToolChoice;
   /** What the caller asked for (D130: lead scoring asks for 0). */
   temperature?: number;
+  /** chatWithTools only: the thinking setting asked for (D185). */
+  thinking?: 'lowest';
 }
 
 export const FAKE_MODEL = 'fake-model';
@@ -95,6 +98,7 @@ export class FakeAiProvider implements AiProvider {
     if (behaviour?.kind === 'timeout') throw new AiError('AI_TIMEOUT');
     if (behaviour?.kind === 'busy') throw new AiError('AI_PROVIDER_BUSY', 429);
     if (behaviour?.kind === 'error') throw new AiError('AI_PROVIDER_ERROR', 500);
+    if (behaviour?.kind === 'overloaded') throw new AiError('AI_PROVIDER_ERROR', 503);
   }
 
   async generateJson<T>(request: GenerateJsonRequest<T>): Promise<GenerateJsonResult<T>> {
@@ -125,6 +129,7 @@ export class FakeAiProvider implements AiProvider {
       messages: [...request.messages],
       tools: request.tools,
       ...(request.toolChoice ? { toolChoice: request.toolChoice } : {}),
+      ...(request.thinking ? { thinking: request.thinking } : {}),
     });
     const behaviour = this.queue.shift();
     this.failIfScripted(behaviour);
