@@ -63,7 +63,7 @@ describe('product guide', () => {
       'DEAL STAGES',
       'LEAD SCORE',
       'Set priority',
-      'Draft message with AI',
+      `Draft with ${AI_ASSISTANT_NAME}`,
       `${AI_ASSISTANT_NAME} (this assistant)`,
       'Ctrl+J',
       'ROLES',

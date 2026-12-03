@@ -157,23 +157,40 @@ export function ReplyText({ text }: { text: string }) {
   );
 }
 
-function CopyButton({ text }: { text: string }) {
+/**
+ * Copy to the clipboard and say "Copied" for COPIED_MS (D151). Shared by the
+ * answer's Copy button and the draft panel's Copy (D175); a failure shows the
+ * same calm toast.
+ */
+export function useCopyToClipboard(): { copied: boolean; copy: (text: string) => Promise<boolean> } {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
 
-  async function copy() {
+  async function copy(text: string): Promise<boolean> {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => setCopied(false), COPIED_MS);
+      return true;
     } catch {
       toast.error("Could not copy. Select the text and copy it by hand.");
+      return false;
     }
   }
+
+  return { copied, copy };
+}
+
+function CopyButton({ text }: { text: string }) {
+  const { copied, copy: copyText } = useCopyToClipboard();
+  const copy = () => void copyText(text);
 
   return (
     <Tooltip label={copied ? "Copied" : "Copy answer"} side="top">
@@ -244,13 +261,21 @@ export function UserTurn({ content }: { content: string }) {
   );
 }
 
+/** Soft placeholder lines that shimmer while something loads (still under reduced motion). Shared with the draft panel (D175). */
+export function SkeletonLines({ widths, reducedMotion }: { widths: readonly string[]; reducedMotion: boolean }) {
+  return (
+    <>
+      {widths.map((width, index) => (
+        <div key={index} className={cn("relative h-2.5 overflow-hidden rounded-full bg-surface-sunken", width)}>
+          {!reducedMotion && <div data-testid="assistant-shimmer" className="gs-shimmer absolute inset-0" />}
+        </div>
+      ))}
+    </>
+  );
+}
+
 /** The waiting state: three soft lines in the assistant's bubble and one quiet line of text. */
 export function ThinkingTurn({ reducedMotion }: { reducedMotion: boolean }) {
-  const line = (width: string) => (
-    <div className={cn("relative h-2.5 overflow-hidden rounded-full bg-surface-sunken", width)}>
-      {!reducedMotion && <div data-testid="assistant-shimmer" className="gs-shimmer absolute inset-0" />}
-    </div>
-  );
   return (
     <li className="flex gap-2.5" data-testid="assistant-thinking">
       <span className="mt-1 text-ink">
@@ -258,9 +283,7 @@ export function ThinkingTurn({ reducedMotion }: { reducedMotion: boolean }) {
       </span>
       <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
         <div aria-hidden="true" className="w-4/5 space-y-2 rounded-2xl rounded-tl-md border border-line bg-surface px-3.5 py-3 shadow-sm">
-          {line("w-11/12")}
-          {line("w-3/4")}
-          {line("w-1/2")}
+          <SkeletonLines widths={["w-11/12", "w-3/4", "w-1/2"]} reducedMotion={reducedMotion} />
         </div>
         <p role="status" className="text-xs text-ink-muted">
           {WORKING_LABEL}

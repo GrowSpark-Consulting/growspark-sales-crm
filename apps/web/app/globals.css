@@ -174,79 +174,120 @@
   to { background-position: -50% 0; }
 }
 
-/* The assistant panel and launcher (D151, D153-D157). Calm motion only: the
-   panel slides in over 200ms, the launcher fades and rises 8px once, the
-   mascot blinks or glances, the radar plays on a timer (never infinitely)
-   and the first-visit card rises in. Components leave every one of these
-   classes off under prefers-reduced-motion; the rule below is the safety
-   net. Colours are tokens only. */
+/* The assistant panel and launcher (D151, D153-D157, D164-D167). Calm
+   motion only: the panel slides in over 200ms, the launcher fades and rises
+   8px once, the mascot blinks, breathes or glances, the radar and beacon play
+   on a timer (never infinitely) and the first-visit card rises in. Components
+   leave every one of these classes off under prefers-reduced-motion; the rule
+   at the end of this file is the safety net. Colours are tokens only. */
 .gs-aira-backdrop[data-state="open"] { animation: gs-fade-in 200ms ease-out; }
 .gs-aira-backdrop[data-state="closed"] { animation: gs-fade-out 150ms ease-out; }
 .gs-aira-panel[data-state="open"] { animation: gs-aira-slide-in 200ms ease-out; }
 .gs-aira-panel[data-state="closed"] { animation: gs-aira-slide-out 150ms ease-out; }
 .gs-aira-launcher-enter { animation: gs-aira-rise 240ms ease-out both; }
-.gs-aira-welcome { animation: gs-aira-rise 300ms ease-out both; }
+.gs-aira-welcome { animation: gs-aira-welcome-in 350ms ease-out both; transform-origin: 85% 100%; }
 @keyframes gs-fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes gs-fade-out { from { opacity: 1; } to { opacity: 0; } }
 @keyframes gs-aira-slide-in { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
 @keyframes gs-aira-slide-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(24px); } }
 @keyframes gs-aira-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes gs-aira-welcome-in { from { opacity: 0; transform: translateY(12px) scale(0.97); } to { opacity: 1; transform: none; } }
 
-/* The mascot's expressions (D154, D160), in the SVG's own 48-unit grid: a
-   ~200ms blink about every 6 seconds; while thinking, the whole head tilts
-   -5deg to +5deg around (24, 40), the pupils glance 1.5 units left and
-   right, and three dots after the working line fade in turn. */
+/* The mascot's expressions (D154, D160, D164), in the SVG's own 48-unit
+   grid: a ~200ms blink about every 6 seconds (or once, on arrival); the
+   antenna dot breathes (opacity 0.55 to 1, 3s) as a quiet "online" signal and
+   glows once during a beacon; while thinking, the whole head tilts -5deg to
+   +5deg around (24, 40), the pupils glance 1.5 units left and right, and
+   three dots after the working line fade in turn. */
 .gs-aira-eyes,
 .gs-aira-pupils { transform-box: fill-box; transform-origin: center; }
 .gs-aira-head { transform-box: view-box; transform-origin: 24px 40px; }
 .gs-aira-blink { animation: gs-aira-blink 6s ease-in-out infinite; }
+.gs-aira-blink-once { animation: gs-aira-blink-once 300ms ease-in-out 450ms 1 both; }
 .gs-aira-tilt { animation: gs-aira-tilt 2.4s ease-in-out infinite; }
 .gs-aira-glance { animation: gs-aira-glance 1.6s ease-in-out infinite; }
 .gs-aira-dot { opacity: 0.2; animation: gs-aira-dot 1.2s ease-in-out infinite; }
 .gs-aira-dot:nth-child(2) { animation-delay: 0.2s; }
 .gs-aira-dot:nth-child(3) { animation-delay: 0.4s; }
+.gs-aira-antenna-online { color: var(--primary); }
+.gs-aira-breathe { animation: gs-aira-breathe 3s ease-in-out infinite; }
+.gs-aira-antenna-glow { stroke: currentColor; animation: gs-aira-antenna-glow var(--gs-beacon-glow-duration, 1500ms) ease-out 1 both; }
 @keyframes gs-aira-blink { 0%, 96.6%, 100% { transform: scaleY(1); } 98.3% { transform: scaleY(0.1); } }
+@keyframes gs-aira-blink-once { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(0.1); } }
 @keyframes gs-aira-tilt { 0%, 100% { transform: rotate(-5deg); } 50% { transform: rotate(5deg); } }
 @keyframes gs-aira-glance { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-1.5px); } 75% { transform: translateX(1.5px); } }
 @keyframes gs-aira-dot { 0%, 100% { opacity: 0.2; } 40% { opacity: 1; } }
+@keyframes gs-aira-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+/* A soft halo: a translucent stroke that widens and fades around the dot. */
+@keyframes gs-aira-antenna-glow {
+  0% { stroke-width: 0; stroke-opacity: 0.45; }
+  35% { stroke-width: 5px; stroke-opacity: 0.35; }
+  100% { stroke-width: 7px; stroke-opacity: 0; }
+}
 
-/* The launcher capsule and the welcome card (D156, D157): the raised
-   surface, a thin border a little firmer than a hairline (it edges a
-   control), and a soft layered shadow from the shadow tokens. No glow. */
+/* One moss tint for the launcher's ring, border and glow (D164, D165),
+   checked against the page canvas (--bg). At the radar's 0.55 start, moss
+   --primary is 2.48:1 on the light canvas but 3.43:1 on the dark one; the
+   deeper --primary-hover step gives 2.73:1 in light. So light uses
+   --primary-hover and dark keeps --primary: both above 2.5:1. */
+:root, [data-theme="light"] { --gs-aira-tint: var(--primary-hover); }
+[data-theme="dark"] { --gs-aira-tint: var(--primary); }
+
+/* The launcher capsule (D156, D164): the raised surface, a 1.5px moss
+   border at 45%, and a soft moss glow under the layered shadow, so it is
+   noticed in both themes without moving. The welcome card keeps a neutral
+   edge a little firmer than a hairline (it edges a control). */
 .gs-aira-capsule,
-.gs-aira-capsule-mark,
-.gs-aira-float { border-color: color-mix(in srgb, var(--line-strong) 35%, var(--line)); }
-.gs-aira-capsule,
-.gs-aira-float { box-shadow: var(--shadow-sm), var(--shadow-md); }
+.gs-aira-capsule-mark { border: 1.5px solid color-mix(in srgb, var(--gs-aira-tint) 45%, transparent); }
+.gs-aira-capsule { box-shadow: var(--shadow-sm), 0 4px 18px -2px color-mix(in srgb, var(--gs-aira-tint) 30%, transparent); }
 .gs-aira-capsule:hover,
 .gs-aira-capsule:focus-visible,
 .gs-aira-capsule:hover .gs-aira-capsule-mark,
-.gs-aira-capsule:focus-visible .gs-aira-capsule-mark { border-color: color-mix(in srgb, var(--line-strong) 65%, var(--line)); }
+.gs-aira-capsule:focus-visible .gs-aira-capsule-mark { border-color: color-mix(in srgb, var(--gs-aira-tint) 70%, transparent); }
+.gs-aira-float,
+.gs-aira-tail { border-color: color-mix(in srgb, var(--line-strong) 35%, var(--line)); }
+.gs-aira-float { box-shadow: var(--shadow-sm), var(--shadow-md); }
+/* The welcome card (D167): a larger soft shadow with a faint moss tint. */
+.gs-aira-welcome-card { box-shadow: var(--shadow-sm), var(--shadow-lg), 0 10px 30px -10px color-mix(in srgb, var(--gs-aira-tint) 28%, transparent); }
 
-/* The radar (D155, D161): two thin rings shaped like the capsule (a circle
-   on a phone) widen and fade, the second a little behind the first. The
-   spread, start opacity, width, duration and delay come from custom
-   properties the launcher sets (one source: RADAR in aira-launcher.tsx).
-   Colour: at 40% opacity moss primary is only 1.9:1 on the light canvas
-   but 2.4:1 on the dark one, so light uses the deeper primary-hover step
-   (2.0:1) and dark keeps primary: visible, still faint, in both themes.
-   Played only when the launcher adds the rings; each run ends, nothing loops. */
-:root, [data-theme="light"] { --gs-aira-radar: var(--primary-hover); }
-[data-theme="dark"] { --gs-aira-radar: var(--primary); }
+/* The radar and beacon (D155, D161, D165): rings shaped like the capsule (a
+   circle on a phone) widen and fade; each ring's delay is set inline. The
+   spread, start opacity, width and duration come from custom properties the
+   launcher sets (one source: RADAR in aira-launcher.tsx). During a beacon the
+   capsule lifts and settles once. Played only when the launcher adds the
+   classes; each run ends, nothing loops. */
 .gs-aira-radar-ring {
   position: absolute;
   inset: 0;
   border-radius: 9999px;
-  border: var(--gs-radar-width) solid var(--gs-aira-radar);
+  border: var(--gs-radar-width) solid var(--gs-aira-tint);
   opacity: 0;
   pointer-events: none;
   animation: gs-aira-radar var(--gs-radar-duration) ease-out both;
 }
-.gs-aira-radar-ring-late { animation-delay: var(--gs-radar-delay); }
 @keyframes gs-aira-radar {
   from { inset: 0; opacity: var(--gs-radar-opacity); }
   to { inset: calc(var(--gs-radar-spread) * -1); opacity: 0; }
 }
+.gs-aira-lift { animation: gs-aira-lift var(--gs-beacon-lift-duration) ease-out 1; }
+@keyframes gs-aira-lift {
+  0%, 100% { transform: none; }
+  35% { transform: translateY(var(--gs-beacon-lift)); }
+}
+
+/* "Draft with <name>" (D175): the same calm tints as the assistant panel.
+   The draft card and the reply bubble take a soft moss tint over the
+   surface; the paste box a soft sunken tint; a fresh draft fades in over
+   200ms (left off under reduced motion). The pill selects are native
+   selects; their open list follows the theme where the browser allows it. */
+.gs-draft-card {
+  background: color-mix(in srgb, var(--primary-soft) 45%, var(--surface));
+  border-color: color-mix(in srgb, var(--gs-aira-tint) 18%, var(--line));
+}
+.gs-paste-box { background: color-mix(in srgb, var(--surface-sunken) 65%, var(--surface)); }
+.gs-draft-in { animation: gs-fade-in 200ms ease-out; }
+.gs-pill-select option { background: var(--surface); color: var(--ink); }
+[data-theme="dark"] .gs-pill-select { color-scheme: dark; }
 
 /* Record chips under an answer: a subtle per-type tint from the chart
    series (never the clay accent); the text stays ink for contrast. */

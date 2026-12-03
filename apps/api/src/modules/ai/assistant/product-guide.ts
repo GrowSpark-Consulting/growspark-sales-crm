@@ -49,7 +49,7 @@ export const GUIDE_MODULES: readonly GuideModule[] = [
     name: 'Leads',
     path: '/leads',
     who: 'Everyone',
-    what: 'Possible customers before they are qualified. List with search, filters (status, source, priority, owner, created date, score band, quick filters Needs attention / Going cold / Stale score), sortable Score column, Archived view, Download CSV and Import CSV. A lead page has Overview, Timeline and History tabs, a Lead score card and Draft message with AI.',
+    what: `Possible customers before they are qualified. List with search, filters (status, source, priority, owner, created date, score band, quick filters Needs attention / Going cold / Stale score), sortable Score column, Archived view, Download CSV and Import CSV. A lead page has Overview, Timeline and History tabs, a Lead score card and Draft with ${AI_ASSISTANT_NAME}.`,
     howTo: [
       'Add a lead: Leads > Add lead > first name, company name, and an email or phone > Add lead. A yellow "This might already exist" box is only a warning.',
       'Change status: lead page > Overview > Change status > New, Contacted, Qualified or Unqualified.',
@@ -163,7 +163,7 @@ LEAD SCORE
 Score 0-100 on the lead page: Hot 70-100, Warm 40-69, Cold 0-39. It is a rules score from the lead's details (contact details, company details, enquiry detail, source, recent activity, status) plus a small AI adjustment of -15 to +15. Indicative, not a guarantee; reasons are shown. "Rules only" means AI did not contribute. Click Score with AI or Rescore; it never runs by itself. Override: Set priority > choose Hot, Warm or Cold > give a reason; Clear removes it. On the Leads list tick leads > Score with AI, or Score N unscored leads. Converted and archived leads are not scored.
 
 AI FEATURES (only when AI is switched on)
-- Draft message with AI (lead and deal pages): Email or WhatsApp, a purpose and tone, an editable draft; Copy, Open in mail, Open WhatsApp or Save as note. The CRM never sends anything.
+- Draft with ${AI_ASSISTANT_NAME} (lead and deal pages): New follow-up, or Reply to customer (paste their message; contact details are removed first). Email or WhatsApp, a purpose, tone and language (English, Tamil or Hindi), three subject suggestions, quick edits (Shorter, More formal, Friendlier, Add urgency, or Change it to...), saved templates, Copy, Open in mail or WhatsApp, Log as activity, and a suggested next follow-up date that becomes a task only when you confirm. The CRM never sends anything.
 - Lead scoring: see LEAD SCORE.
 - ${AI_ASSISTANT_NAME} (this assistant): the Ask ${AI_ASSISTANT_NAME} button in the top bar, the floating button at the bottom right (on a lead or deal page it says "Ask about this lead/deal"), or Ctrl+J (Cmd+J on a Mac). Answers questions about your CRM data and how to use the app; on a lead or deal page it can tell you about that record. Read-only: it cannot create, change or delete anything.
 

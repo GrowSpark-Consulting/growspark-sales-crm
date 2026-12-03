@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { render } from "@testing-library/react";
-import { AiraMark, EYE, WorkingDots, glanceStaysInsideEye, markStrokeWidth } from "@/components/ai/aira-mark";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ANTENNA_TIP, AiraMark, EYE, WorkingDots, glanceStaysInsideEye, markStrokeWidth } from "@/components/ai/aira-mark";
 
-/** D159 / D160 (and D154's blink): the assistant-bot mascot is drawn to exact shapes and moves only by CSS classes. */
+/** D159 / D160 / D164 (and D154's blink): the assistant-bot mascot is drawn to exact shapes and moves only by CSS classes. */
 
 function setReducedMotion(reduce: boolean) {
   Object.defineProperty(window, "matchMedia", {
@@ -62,7 +64,9 @@ describe("AiraMark: the assistant bot", () => {
     ]);
     expect([...svg.querySelectorAll("path")].map((path) => path.getAttribute("d"))).toEqual(["M24 16 L24 9", "M20.5 33.5 Q24 36.5 27.5 33.5"]);
     expect(mouth).toBe("M20.5 33.5 Q24 36.5 27.5 33.5");
-    expect(attrs(head.querySelector(":scope > circle")!, CIRCLE)).toEqual({ cx: "24", cy: "7", r: "2.2", fill: null, stroke: null }); // antenna tip
+    // D164: the antenna tip is a small filled dot.
+    expect(attrs(head.querySelector(":scope > circle")!, CIRCLE)).toEqual({ cx: "24", cy: "7", r: "2.5", fill: "currentColor", stroke: "none" });
+    expect(ANTENNA_TIP).toEqual({ cx: 24, cy: 7, r: 2.5 });
     expect(eyeCircles).toEqual([
       { cx: "18", cy: "27", r: "3.6", fill: null, stroke: null },
       { cx: "30", cy: "27", r: "3.6", fill: null, stroke: null },
@@ -146,5 +150,54 @@ describe("AiraMark: the assistant bot", () => {
     const still = render(<WorkingDots />).getByTestId("aira-working-dots");
     expect(still.children).toHaveLength(3);
     expect(still.querySelectorAll(".gs-aira-dot")).toHaveLength(0);
+  });
+});
+
+describe("AiraMark: the antenna dot (D164)", () => {
+  const antenna = (element: React.ReactElement) => render(element).getByTestId("aira-antenna");
+
+  it("is a filled dot everywhere; only an online mark tints it moss", () => {
+    setReducedMotion(false);
+    const plain = antenna(<AiraMark size={24} />);
+    expect(plain.getAttribute("fill")).toBe("currentColor");
+    expect(plain.getAttribute("stroke")).toBe("none");
+    expect(plain.getAttribute("class")).toBe("gs-aira-antenna");
+  });
+
+  it("breathes while idle and online; not while thinking; a glow replaces the breathing while it plays", () => {
+    setReducedMotion(false);
+    expect(antenna(<AiraMark size={34} online />).getAttribute("class")).toBe("gs-aira-antenna gs-aira-antenna-online gs-aira-breathe");
+    document.body.innerHTML = "";
+    expect(antenna(<AiraMark size={34} online state="thinking" />).getAttribute("class")).not.toContain("gs-aira-breathe");
+    document.body.innerHTML = "";
+    const glowing = antenna(<AiraMark size={34} online glow />).getAttribute("class")!;
+    expect(glowing).toContain("gs-aira-antenna-glow");
+    expect(glowing).not.toContain("gs-aira-breathe");
+  });
+
+  it("reduced motion: a still filled dot (no breathing, no glow)", () => {
+    setReducedMotion(true);
+    const dot = antenna(<AiraMark size={34} online glow animated />);
+    expect(dot.getAttribute("class")).toBe("gs-aira-antenna gs-aira-antenna-online");
+    expect(dot.getAttribute("fill")).toBe("currentColor");
+  });
+
+  it("blinkOnce: one blink on arrival instead of the looping blink; nothing under reduced motion", () => {
+    setReducedMotion(false);
+    const once = render(<AiraMark size={44} blinkOnce animated />).container.querySelector(".gs-aira-eyes")!;
+    expect(once.getAttribute("class")).toBe("gs-aira-eyes gs-aira-blink-once");
+    document.body.innerHTML = "";
+    setReducedMotion(true);
+    const still = render(<AiraMark size={44} blinkOnce />).container.querySelector(".gs-aira-eyes")!;
+    expect(still.getAttribute("class")).toBe("gs-aira-eyes");
+  });
+
+  it("the stylesheet: breathing 0.55 to 1 over 3s, a 1.5s glow, a one-shot blink, the moss online colour", () => {
+    const css = readFileSync(join(import.meta.dirname, "..", "..", "app", "globals.css"), "utf8");
+    expect(css).toContain(".gs-aira-breathe { animation: gs-aira-breathe 3s ease-in-out infinite; }");
+    expect(css).toContain("@keyframes gs-aira-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }");
+    expect(css).toMatch(/\.gs-aira-antenna-glow \{[^}]*gs-aira-antenna-glow var\(--gs-beacon-glow-duration, 1500ms\) ease-out 1 both/);
+    expect(css).toMatch(/\.gs-aira-blink-once \{ animation: gs-aira-blink-once 300ms ease-in-out 450ms 1 both; \}/);
+    expect(css).toContain(".gs-aira-antenna-online { color: var(--primary); }");
   });
 });

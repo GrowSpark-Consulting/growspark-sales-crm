@@ -134,6 +134,15 @@ enum AiUsageStatus {
   @@map("ai_usage_status")
 }
 
+// The AI draft panel (D169, D173): the language a draft or saved template is written in.
+enum DraftLanguage {
+  ENGLISH
+  TAMIL
+  HINDI
+
+  @@map("draft_language")
+}
+
 // AI Day 2 (D116): a lead score's band, also used for the staff override.
 enum LeadScoreBand {
   HOT
@@ -182,6 +191,7 @@ model Organization {
   quotationCounters   QuotationCounter[]
   notifications       Notification[]
   aiUsageLogs         AiUsageLog[]
+  emailTemplates      EmailTemplate[]
   users               User[]
   sessions            Session[]
   apiKeys             ApiKey[]
@@ -237,6 +247,7 @@ model User {
   createdActivities     Activity[]          @relation("ActivityCreatedBy")
   ownedQuotations       Quotation[]         @relation("QuotationOwner")
   aiUsageLogs           AiUsageLog[]        @relation("AiUsageLogUser")
+  emailTemplates        EmailTemplate[]     @relation("EmailTemplateOwner")
 
   @@unique([organizationId, email])
   @@map("users")
@@ -847,4 +858,35 @@ model AiUsageLog {
   @@index([organizationId, createdAt])
   @@index([organizationId, userId, createdAt])
   @@map("ai_usage_logs")
+}
+
+// ---------------------------------------------------------------------------
+// Saved favourite templates for the AI draft panel (D173): per user. Each user
+// sees, renames and deletes only their own (every query is scoped by
+// organizationId AND userId). Personal drafting aids, not business records,
+// so a delete removes the row (audited); nothing references a template.
+// CHECKs added by hand: char_length(name) BETWEEN 1 AND 80;
+// subject IS NULL OR char_length(subject) <= 120;
+// char_length(body) BETWEEN 1 AND 2500.
+// ---------------------------------------------------------------------------
+
+model EmailTemplate {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  organizationId String        @map("organization_id") @db.Uuid
+  userId         String        @map("user_id") @db.Uuid
+  name           String
+  // Null for a WhatsApp template.
+  subject        String?
+  body           String
+  language       DraftLanguage @default(ENGLISH)
+  // A follow-up purpose or REPLY, validated by packages/shared; null when unknown.
+  purpose        String?
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  user         User         @relation("EmailTemplateOwner", fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, userId, updatedAt])
+  @@map("email_templates")
 }

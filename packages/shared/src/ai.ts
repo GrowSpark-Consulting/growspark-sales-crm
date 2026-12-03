@@ -83,14 +83,72 @@ export const FOLLOW_UP_SUBJECT_MAX = 120;
 export const FOLLOW_UP_BODY_MAX = 2500;
 export const FOLLOW_UP_WHATSAPP_MAX = 1000;
 
-export const followUpRequestSchema = z.object({
-  recordType: followUpRecordTypeSchema,
-  recordId: z.uuid(),
-  channel: followUpChannelSchema.default('EMAIL'),
-  purpose: followUpPurposeSchema,
-  tone: followUpToneSchema.default('PROFESSIONAL'),
-  instructions: z.string().trim().max(FOLLOW_UP_INSTRUCTIONS_MAX).optional(),
+/**
+ * The draft's language (D169). English is the default; anything missing or
+ * unknown falls back to English instead of failing the request.
+ */
+export const DRAFT_LANGUAGES = ['ENGLISH', 'TAMIL', 'HINDI'] as const;
+export const draftLanguageSchema = z.enum(DRAFT_LANGUAGES);
+export type DraftLanguage = z.infer<typeof draftLanguageSchema>;
+export const DEFAULT_DRAFT_LANGUAGE: DraftLanguage = 'ENGLISH';
+export function toDraftLanguage(value: unknown): DraftLanguage {
+  return typeof value === 'string' && (DRAFT_LANGUAGES as readonly string[]).includes(value) ? (value as DraftLanguage) : DEFAULT_DRAFT_LANGUAGE;
+}
+
+/** "New follow-up" or "Reply to customer" (D171). */
+export const DRAFT_MODES = ['NEW', 'REPLY'] as const;
+export const draftModeSchema = z.enum(DRAFT_MODES);
+export type DraftMode = z.infer<typeof draftModeSchema>;
+
+/** The quick edit chips (D168): each re-runs on the current draft. CUSTOM carries the sender's own words. */
+export const QUICK_EDITS = ['SHORTER', 'MORE_FORMAL', 'FRIENDLIER', 'ADD_URGENCY', 'CUSTOM'] as const;
+export const quickEditSchema = z.enum(QUICK_EDITS);
+export type QuickEdit = z.infer<typeof quickEditSchema>;
+
+/** How the customer sounds in the message being replied to (D171). */
+export const CUSTOMER_TONES = ['POSITIVE', 'NEUTRAL', 'CONCERNED'] as const;
+export const customerToneSchema = z.enum(CUSTOMER_TONES);
+export type CustomerTone = z.infer<typeof customerToneSchema>;
+
+/** A pasted customer message (D171). */
+export const CUSTOMER_MESSAGE_MAX = 4000;
+/** The one-line "Aira understood" summary. */
+export const UNDERSTOOD_MAX = 160;
+/** Subject line plus alternatives shown as chips (D172). */
+export const SUBJECT_VARIANT_COUNT = 3;
+
+/** The draft being changed by a quick edit: whatever is on screen, edits included. */
+export const followUpRevisionSchema = z.object({
+  subject: z.string().trim().max(FOLLOW_UP_SUBJECT_MAX).optional(),
+  body: z.string().trim().min(1).max(FOLLOW_UP_BODY_MAX),
+  edit: quickEditSchema,
+  /** Required for CUSTOM ("Change it to..."). */
+  instruction: z.string().trim().min(1).max(FOLLOW_UP_INSTRUCTIONS_MAX).optional(),
 });
+export type FollowUpRevision = z.infer<typeof followUpRevisionSchema>;
+
+export const followUpRequestSchema = z
+  .object({
+    recordType: followUpRecordTypeSchema,
+    recordId: z.uuid(),
+    channel: followUpChannelSchema.default('EMAIL'),
+    purpose: followUpPurposeSchema,
+    tone: followUpToneSchema.default('PROFESSIONAL'),
+    instructions: z.string().trim().max(FOLLOW_UP_INSTRUCTIONS_MAX).optional(),
+    mode: draftModeSchema.default('NEW'),
+    language: draftLanguageSchema.catch(DEFAULT_DRAFT_LANGUAGE),
+    /** REPLY only: the customer's message. Contact details are removed before the model sees it. */
+    customerMessage: z.string().trim().min(1).max(CUSTOMER_MESSAGE_MAX).optional(),
+    revision: followUpRevisionSchema.optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.mode === 'REPLY' && !value.customerMessage) {
+      ctx.addIssue({ code: 'custom', path: ['customerMessage'], message: "Paste the customer's message to reply to." });
+    }
+    if (value.revision?.edit === 'CUSTOM' && !value.revision.instruction) {
+      ctx.addIssue({ code: 'custom', path: ['revision', 'instruction'], message: 'Say how the draft should change.' });
+    }
+  });
 export type FollowUpRequest = z.infer<typeof followUpRequestSchema>;
 
 /** Plain text only: anything that looks like an HTML tag counts as bad output. */
@@ -102,33 +160,169 @@ const plainText = (max: number) =>
     .max(max)
     .refine((value) => !/<\/?[a-z][^>]*>/i.test(value), 'Plain text only');
 
+/**
+ * Extra fields the model may add: alternative subjects (D172) and, when
+ * replying, what it understood and how the customer sounds (D171). Any of
+ * them missing or unusable is simply dropped; it never fails the draft.
+ */
+const understoodField = z.string().optional().catch(undefined);
+const customerToneField = z
+  .preprocess((value) => (typeof value === 'string' ? value.trim().toUpperCase() : value), customerToneSchema)
+  .optional()
+  .catch(undefined);
+
 /** What the model must return. The recipient is never part of it. */
 export const followUpModelOutputSchema = z.object({
   subject: plainText(FOLLOW_UP_SUBJECT_MAX),
   body: plainText(FOLLOW_UP_BODY_MAX),
+  altSubjects: z.array(z.string()).max(6).optional().catch(undefined),
+  understood: understoodField,
+  customerTone: customerToneField,
 });
 export type FollowUpModelOutput = z.infer<typeof followUpModelOutputSchema>;
 
 /** WhatsApp: a message body only, no subject. */
 export const followUpWhatsappOutputSchema = z.object({
   body: plainText(FOLLOW_UP_WHATSAPP_MAX),
+  understood: understoodField,
+  customerTone: customerToneField,
 });
 export type FollowUpWhatsappOutput = z.infer<typeof followUpWhatsappOutputSchema>;
+
+/**
+ * The subject plus up to two usable alternatives: plain text, 1-120
+ * characters, no repeats (ignoring case and spacing), the model's own subject first.
+ */
+export function cleanSubjectVariants(subject: string, alternatives: readonly unknown[] | undefined): string[] {
+  const usable = plainText(FOLLOW_UP_SUBJECT_MAX);
+  const seen = new Set<string>();
+  const variants: string[] = [];
+  for (const candidate of [subject, ...(alternatives ?? [])]) {
+    const parsed = usable.safeParse(candidate);
+    if (!parsed.success) continue;
+    const key = parsed.data.toLowerCase().replace(/\s+/g, ' ');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    variants.push(parsed.data);
+    if (variants.length === SUBJECT_VARIANT_COUNT) break;
+  }
+  return variants;
+}
+
+/** What the strip "Context used" lists (D170), in plain words. Never an email address or a phone number. */
+export const DRAFT_CONTEXT_KEYS = ['enquiry', 'latestActivity', 'lastContact', 'dealStage', 'quotation', 'leadScore'] as const;
+export const draftContextItemSchema = z.object({
+  key: z.enum(DRAFT_CONTEXT_KEYS),
+  label: z.string(),
+  value: z.string(),
+});
+export type DraftContextItem = z.infer<typeof draftContextItemSchema>;
+
+/**
+ * Why that date (D174): the usual gap for the purpose, sooner for a hot lead,
+ * later for a cold one, or the working day before the quotation expires.
+ * The web app turns the code into words.
+ */
+export const NEXT_FOLLOW_UP_BASES = ['STANDARD', 'HOT_LEAD', 'COLD_LEAD', 'QUOTATION_EXPIRY'] as const;
+export const nextFollowUpBasisSchema = z.enum(NEXT_FOLLOW_UP_BASES);
+export type NextFollowUpBasis = z.infer<typeof nextFollowUpBasisSchema>;
+
+/** The suggested next follow-up (D174): a working day, and 10:00 that day in the organisation's time zone. */
+export const nextFollowUpSchema = z.object({
+  /** YYYY-MM-DD in the organisation's time zone. */
+  date: z.string(),
+  dueAt: z.string(),
+  workingDays: z.number().int().positive(),
+  basis: nextFollowUpBasisSchema,
+});
+export type NextFollowUp = z.infer<typeof nextFollowUpSchema>;
 
 export const followUpResponseSchema = z.object({
   data: z.object({
     channel: followUpChannelSchema,
+    mode: draftModeSchema,
+    language: draftLanguageSchema,
     /** null for WhatsApp. */
     subject: z.string().nullable(),
+    /** The subject first, then up to two alternatives (D172); empty for WhatsApp. */
+    subjectVariants: z.array(z.string()),
     body: z.string(),
     to: z.string().nullable(),
     /** Digits only with country code, from our own record; null if none or not safely usable. Never from the model. */
     toPhone: z.string().nullable(),
+    /** REPLY only: the customer's intent in one line and their tone (from the same model call, D171). */
+    understood: z.object({ intent: z.string(), tone: customerToneSchema }).nullable(),
     contextUsed: z.array(z.string()),
+    contextItems: z.array(draftContextItemSchema),
+    nextFollowUp: nextFollowUpSchema.nullable(),
     model: z.string(),
   }),
 });
 export type FollowUpResponse = z.infer<typeof followUpResponseSchema>;
+
+// --- GET /ai/follow-up/context (D170) -------------------------------------
+
+/** The panel header's record line and the "Context used" strip. Not an AI call. */
+export const draftContextResponseSchema = z.object({
+  data: z.object({
+    record: z.object({
+      type: followUpRecordTypeSchema,
+      name: z.string(),
+      companyName: z.string().nullable(),
+      contactName: z.string().nullable(),
+    }),
+    items: z.array(draftContextItemSchema),
+  }),
+});
+export type DraftContextResponse = z.infer<typeof draftContextResponseSchema>;
+
+// --- /ai/templates: saved favourite templates, per user (D173) ------------------
+
+export const EMAIL_TEMPLATE_NAME_MAX = 80;
+/** Per user, to keep the list short and the table small. */
+export const EMAIL_TEMPLATE_LIMIT = 50;
+export const EMAIL_TEMPLATE_PURPOSES = [...FOLLOW_UP_PURPOSES, 'REPLY'] as const;
+export const emailTemplatePurposeSchema = z.enum(EMAIL_TEMPLATE_PURPOSES);
+export type EmailTemplatePurpose = z.infer<typeof emailTemplatePurposeSchema>;
+
+const templateName = z.string().trim().min(1).max(EMAIL_TEMPLATE_NAME_MAX);
+
+export const createEmailTemplateSchema = z.object({
+  name: templateName,
+  /** Blank for a WhatsApp template. */
+  subject: z
+    .string()
+    .trim()
+    .max(FOLLOW_UP_SUBJECT_MAX)
+    .nullable()
+    .optional()
+    .transform((value) => (value ? value : null)),
+  body: z.string().trim().min(1).max(FOLLOW_UP_BODY_MAX),
+  language: draftLanguageSchema.default(DEFAULT_DRAFT_LANGUAGE),
+  purpose: emailTemplatePurposeSchema
+    .nullable()
+    .optional()
+    .transform((value) => value ?? null),
+});
+export type CreateEmailTemplateInput = z.infer<typeof createEmailTemplateSchema>;
+
+export const renameEmailTemplateSchema = z.object({ name: templateName });
+export type RenameEmailTemplateInput = z.infer<typeof renameEmailTemplateSchema>;
+
+export const emailTemplateSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  subject: z.string().nullable(),
+  body: z.string(),
+  language: draftLanguageSchema,
+  purpose: emailTemplatePurposeSchema.nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type EmailTemplate = z.infer<typeof emailTemplateSchema>;
+export const emailTemplateResponseSchema = z.object({ data: emailTemplateSchema });
+export const emailTemplatesListResponseSchema = z.object({ data: z.array(emailTemplateSchema) });
+export type EmailTemplatesListResponse = z.infer<typeof emailTemplatesListResponseSchema>;
 
 // --- GET /ai/recipient ----------------------------------------------------
 

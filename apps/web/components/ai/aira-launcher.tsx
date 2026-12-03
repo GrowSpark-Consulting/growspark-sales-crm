@@ -8,45 +8,76 @@ import { ASK_LABEL, keycapLabel, markWelcomeSeen, readWelcomeSeen, type Starter 
 import { PHONE_QUERY, TOUCH_QUERY, useMediaQuery } from "@/hooks/use-reduced-motion";
 import { AiraMark } from "@/components/ai/aira-mark";
 
-/** The radar's first play (twice) this long after load, or after the welcome card has gone (D155). */
-export const RADAR_FIRST_DELAY_MS = 1500;
-/** Then once every this long, never continuously. */
-export const RADAR_INTERVAL_MS = 30_000;
-/** How many times the first play runs. */
-const RADAR_FIRST_PLAYS = 2;
 /**
- * The radar rings (D161): each widens by `spreadPx` while fading from
- * `startOpacity` to 0 over `durationMs` (ease-out); the second starts
- * `delayMs` after the first. Handed to globals.css as custom properties.
+ * Every radar and beacon value, in one place (D165, D166). globals.css reads
+ * them through custom properties on the launcher's wrapper; nothing there
+ * repeats a number.
+ *
+ * - Ripple: two rings, 1.2s apart, each widening about 40px while fading
+ *   from 0.55 to 0 over 3.5s (ease-out), 1.5px wide.
+ * - Schedule: twice 1.5s after load (or after the welcome card has gone),
+ *   then one tick every 15s. Every third tick (45s) plays the beacon instead
+ *   of the ripple.
+ * - Beacon: three rings at 0, 0.6s and 1.2s; the capsule lifts 3px and
+ *   settles once (700ms, ease-out); the antenna dot glows for about 1.5s.
  */
-export const RADAR = { spreadPx: 30, startOpacity: 0.4, borderPx: 1.5, durationMs: 5500, delayMs: 1500 } as const;
+export const RADAR = {
+  firstDelayMs: 1500,
+  firstPlays: 2,
+  intervalMs: 15_000,
+  beaconEvery: 3,
+  spreadPx: 40,
+  startOpacity: 0.55,
+  borderPx: 1.5,
+  durationMs: 3500,
+  rippleDelaysMs: [0, 1200],
+  beaconDelaysMs: [0, 600, 1200],
+  liftPx: 3,
+  liftMs: 700,
+  glowMs: 1500,
+} as const;
 
 const RADAR_STYLE = {
   "--gs-radar-spread": `${RADAR.spreadPx}px`,
   "--gs-radar-opacity": String(RADAR.startOpacity),
   "--gs-radar-width": `${RADAR.borderPx}px`,
   "--gs-radar-duration": `${RADAR.durationMs}ms`,
-  "--gs-radar-delay": `${RADAR.delayMs}ms`,
+  "--gs-beacon-lift": `${-RADAR.liftPx}px`,
+  "--gs-beacon-lift-duration": `${RADAR.liftMs}ms`,
+  "--gs-beacon-glow-duration": `${RADAR.glowMs}ms`,
 } as React.CSSProperties;
+
 /** The welcome card appears this long after load (D157)... */
 export const WELCOME_DELAY_MS = 1500;
-/** ...and leaves by itself after this long. */
-export const WELCOME_HIDE_MS = 12_000;
+/** ...and leaves by itself after this long on screen; the clock pauses while it is hovered or focused (D167). */
+export const WELCOME_HIDE_MS = 20_000;
 
 type WelcomePhase = "waiting" | "showing" | "done";
+type EffectKind = "ripple" | "beacon";
+interface Effect {
+  kind: EffectKind;
+  run: number;
+}
+
+/** Which effect a scheduled tick plays: every third tick is the beacon. */
+export function effectForTick(tick: number): EffectKind {
+  return tick > 0 && tick % RADAR.beaconEvery === 0 ? "beacon" : "ripple";
+}
 
 /**
- * The floating launcher at the bottom right (D156): a capsule in the raised
- * surface with the mascot in a circle overlapping its left end, "Ask <name>",
- * a muted second line and a keycap; on phones only the round mark.
+ * The floating launcher at the bottom right (D156, D164): a capsule with a
+ * soft moss glow and a moss-tinted border, the mascot in a tinted circle
+ * overlapping its left end, "Ask <name>", a muted second line and a keycap;
+ * on phones only the round mark. The mascot's antenna dot breathes while idle.
  *
- * Around it, a quiet radar (D155, D161): two thin rings that widen and fade, played
- * on a timer (twice after load, then once every 30 seconds), never while the
- * panel is open, the launcher is hovered or focused, the tab is hidden or the
- * welcome card shows; none at all under reduced motion.
+ * Around it (D165): the radar ripple on a 15-second tick and, every third
+ * tick, the beacon. Never while the panel is open, the launcher is hovered or
+ * focused, the tab is hidden or the welcome card shows (or is due); none at
+ * all under reduced motion. One timer at a time (a chained setTimeout); a run
+ * ends on its last ring's animationend. No per-frame rendering.
  *
- * Above it, once ever, a small welcome card (D157) that never opens the panel
- * itself; its starter chips do, when clicked.
+ * Above it, once ever, the welcome card (D167), which arrives with one
+ * beacon and never opens the panel itself; its starter chips do, when clicked.
  *
  * Above page content (z-40), below the panel, dialogs (z-50) and toasts.
  */
@@ -68,83 +99,83 @@ export const AiraLauncher = forwardRef<
   const [welcome, setWelcome] = useState<WelcomePhase>(() => (phone || readWelcomeSeen() ? "done" : "waiting"));
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const [radarRun, setRadarRun] = useState(0);
-  const [radarPlaying, setRadarPlaying] = useState(false);
-  const radarLeft = useRef(0);
+  const [effect, setEffect] = useState<Effect | null>(null);
+  const playsLeft = useRef(0);
+  const runCount = useRef(0);
   const blocked = open || hovered || focused;
   const blockedRef = useRef(blocked);
-  const cardRef = useRef<HTMLElement>(null);
 
   // Opening the panel (from anywhere) ends the welcome card and stops the radar.
   if (open && welcome !== "done") setWelcome("done");
-  if (blocked && radarPlaying) setRadarPlaying(false);
+  if (blocked && effect) setEffect(null);
 
   useEffect(() => {
     blockedRef.current = blocked;
   }, [blocked]);
 
-  // The welcome card: appears once after a short pause, remembered at that moment.
+  // The welcome card: appears once after a short pause, remembered at that
+  // moment, and arrives with one beacon on the capsule (none under reduced motion).
   useEffect(() => {
     if (welcome !== "waiting") return;
     const timer = setTimeout(() => {
       markWelcomeSeen();
       setWelcome("showing");
+      if (!reducedMotion && !blockedRef.current) {
+        playsLeft.current = 1;
+        runCount.current += 1;
+        setEffect({ kind: "beacon", run: runCount.current });
+      }
     }, WELCOME_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [welcome]);
+  }, [welcome, reducedMotion]);
 
-  // ...and leaves after a while, or on a click anywhere else.
-  useEffect(() => {
-    if (welcome !== "showing") return;
-    const timer = setTimeout(() => setWelcome("done"), WELCOME_HIDE_MS);
-    function onPointerDown(event: PointerEvent) {
-      if (event.target instanceof Node && cardRef.current?.contains(event.target)) return;
-      setWelcome("done");
-    }
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener("pointerdown", onPointerDown);
-    };
-  }, [welcome]);
-
-  // The radar: on a schedule, only after the welcome card is gone, never under reduced motion.
+  // The radar: one chained timer, only after the welcome card is gone, never under reduced motion.
   const radarEnabled = !reducedMotion && welcome === "done";
   useEffect(() => {
     if (!radarEnabled) return;
-    function play(times: number) {
+    let tick = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    function play(kind: EffectKind, times: number) {
       if (blockedRef.current || document.hidden) return; // Skipped, not queued.
-      radarLeft.current = times;
-      setRadarPlaying(true);
-      setRadarRun((run) => run + 1);
+      playsLeft.current = times;
+      runCount.current += 1;
+      setEffect({ kind, run: runCount.current });
     }
-    let interval: ReturnType<typeof setInterval> | undefined;
-    const first = setTimeout(() => {
-      play(RADAR_FIRST_PLAYS);
-      interval = setInterval(() => play(1), RADAR_INTERVAL_MS);
-    }, RADAR_FIRST_DELAY_MS);
+    function next() {
+      tick += 1;
+      play(effectForTick(tick), 1);
+      timer = setTimeout(next, RADAR.intervalMs);
+    }
+    timer = setTimeout(() => {
+      play("ripple", RADAR.firstPlays);
+      timer = setTimeout(next, RADAR.intervalMs);
+    }, RADAR.firstDelayMs);
     return () => {
-      clearTimeout(first);
-      clearInterval(interval);
-      radarLeft.current = 0;
+      clearTimeout(timer);
+      playsLeft.current = 0;
     };
   }, [radarEnabled]);
 
-  /** The later ring finished: play again if a repeat is due, otherwise stop (no infinite animation). */
-  function onRadarEnd() {
-    radarLeft.current -= 1;
-    if (radarLeft.current > 0 && !blockedRef.current && !document.hidden) setRadarRun((run) => run + 1);
-    else {
-      radarLeft.current = 0;
-      setRadarPlaying(false);
+  /** The last ring finished: play again if a repeat is due, otherwise stop (no infinite animation). */
+  function onEffectEnd() {
+    playsLeft.current -= 1;
+    if (playsLeft.current > 0 && !blockedRef.current && !document.hidden) {
+      runCount.current += 1;
+      const run = runCount.current;
+      setEffect((current) => (current ? { kind: current.kind, run } : null));
+    } else {
+      playsLeft.current = 0;
+      setEffect(null);
     }
   }
 
-  function stopRadar() {
-    radarLeft.current = 0;
+  function stopEffect() {
+    playsLeft.current = 0;
   }
 
-  const showRadar = radarEnabled && radarPlaying && !blocked;
+  const visibleEffect = !reducedMotion && !blocked ? effect : null;
+  const beaconing = visibleEffect?.kind === "beacon";
+  const ringDelays = visibleEffect ? (beaconing ? RADAR.beaconDelaysMs : RADAR.rippleDelaysMs) : [];
   const showWelcome = welcome === "showing" && !open && !phone;
 
   return (
@@ -159,22 +190,21 @@ export const AiraLauncher = forwardRef<
         !reducedMotion && "gs-aira-launcher-enter",
       )}
     >
-      {showRadar && (
-        <>
-          <span key={`a${radarRun}`} aria-hidden="true" data-testid="aira-radar-ring" className="gs-aira-radar-ring" />
+      {visibleEffect &&
+        ringDelays.map((delay, index) => (
           <span
-            key={`b${radarRun}`}
+            key={`${visibleEffect.run}-${index}`}
             aria-hidden="true"
             data-testid="aira-radar-ring"
-            className="gs-aira-radar-ring gs-aira-radar-ring-late"
-            onAnimationEnd={onRadarEnd}
+            data-effect={visibleEffect.kind}
+            className="gs-aira-radar-ring"
+            style={{ animationDelay: `${delay}ms` }}
+            onAnimationEnd={index === ringDelays.length - 1 ? onEffectEnd : undefined}
           />
-        </>
-      )}
+        ))}
 
       {showWelcome && (
         <WelcomeCard
-          ref={cardRef}
           starters={starters.slice(0, 2)}
           reducedMotion={reducedMotion}
           onClose={() => setWelcome("done")}
@@ -190,12 +220,12 @@ export const AiraLauncher = forwardRef<
         type="button"
         onClick={onOpen}
         onMouseEnter={() => {
-          stopRadar();
+          stopEffect();
           setHovered(true);
         }}
         onMouseLeave={() => setHovered(false)}
         onFocus={() => {
-          stopRadar();
+          stopEffect();
           setFocused(true);
         }}
         onBlur={() => setFocused(false)}
@@ -205,23 +235,27 @@ export const AiraLauncher = forwardRef<
         data-testid="aira-launcher"
         data-layout={phone ? "mark" : "capsule"}
         className={cn(
-          "gs-aira-capsule group relative flex items-center rounded-full border bg-surface text-ink outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+          "gs-aira-capsule group relative flex items-center rounded-full bg-surface text-ink outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
           phone ? "size-11 justify-center" : "h-[52px] gap-3 pr-4 pl-[58px] text-left",
-          !reducedMotion && "transition-[transform,border-color] duration-200 ease-out hover:-translate-y-px focus-visible:-translate-y-px",
+          !reducedMotion && "transition-[translate,border-color] duration-200 ease-out hover:-translate-y-px focus-visible:-translate-y-px",
+          beaconing && "gs-aira-lift",
         )}
       >
         {phone ? (
-          <AiraMark size={26} animated data-testid="aira-launcher-mark" />
+          <AiraMark size={26} animated online glow={beaconing} data-testid="aira-launcher-mark" />
         ) : (
           <>
             <span
               aria-hidden="true"
-              className="gs-aira-capsule-mark absolute top-1/2 -left-3.5 grid size-[62px] -translate-y-1/2 place-items-center rounded-full border bg-surface text-ink"
+              data-testid="aira-launcher-circle"
+              className="gs-aira-capsule-mark absolute top-1/2 -left-3.5 grid size-[62px] -translate-y-1/2 place-items-center rounded-full bg-primary-soft text-ink"
             >
-              <AiraMark size={34} animated data-testid="aira-launcher-mark" />
+              <AiraMark size={34} animated online glow={beaconing} data-testid="aira-launcher-mark" />
             </span>
             <span className="flex flex-col leading-tight whitespace-nowrap">
-              <span className="text-sm font-medium">{ASK_LABEL}</span>
+              <span data-testid="aira-launcher-label" className="text-sm font-semibold">
+                {ASK_LABEL}
+              </span>
               <span data-testid="aira-launcher-subtitle" className="text-[11px] text-ink-muted">
                 {subtitle}
               </span>
@@ -241,52 +275,112 @@ export const AiraLauncher = forwardRef<
   );
 });
 
-const WelcomeCard = forwardRef<
-  HTMLElement,
-  { starters: readonly Starter[]; reducedMotion: boolean; onClose: () => void; onAsk: (question: string) => void }
->(function WelcomeCard({ starters, reducedMotion, onClose, onAsk }, ref) {
+function WelcomeCard({
+  starters,
+  reducedMotion,
+  onClose,
+  onAsk,
+}: {
+  starters: readonly Starter[];
+  reducedMotion: boolean;
+  onClose: () => void;
+  onAsk: (question: string) => void;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  const [hovered, setHovered] = useState(false);
+  const [focusWithin, setFocusWithin] = useState(false);
+  const paused = hovered || focusWithin;
+  const remaining = useRef(WELCOME_HIDE_MS);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  // About 20 seconds on screen; the clock stops while the person hovers or
+  // focuses inside the card and resumes with whatever time was left.
+  useEffect(() => {
+    if (paused) return;
+    const started = Date.now();
+    const timer = setTimeout(() => onCloseRef.current(), remaining.current);
+    return () => {
+      clearTimeout(timer);
+      remaining.current = Math.max(0, remaining.current - (Date.now() - started));
+    };
+  }, [paused]);
+
+  // ...or on a click anywhere else.
+  useEffect(() => {
+    function onPointerDown(event: PointerEvent) {
+      if (event.target instanceof Node && ref.current?.contains(event.target)) return;
+      onCloseRef.current();
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, []);
+
   return (
     <section
       ref={ref}
       aria-labelledby="aira-welcome-title"
       data-testid="aira-welcome"
+      data-paused={paused ? "true" : "false"}
       onKeyDown={(event) => {
         if (event.key === "Escape") onClose();
       }}
-      className={cn("gs-aira-float absolute right-0 bottom-full mb-4 w-[280px] rounded-2xl border bg-surface p-3.5 text-ink", !reducedMotion && "gs-aira-welcome")}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocusWithin(true)}
+      onBlur={(event) => {
+        if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setFocusWithin(false);
+      }}
+      className={cn(
+        "gs-aira-float gs-aira-welcome-card absolute right-0 bottom-full mb-5 w-[320px] max-w-[calc(100vw-2rem)] rounded-2xl border bg-surface text-ink",
+        !reducedMotion && "gs-aira-welcome",
+      )}
     >
-      <div className="flex items-start gap-2.5">
-        <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full border border-line bg-surface text-ink">
-          <AiraMark size={20} data-testid="aira-welcome-mark" />
-        </span>
-        <div className="min-w-0 flex-1 pt-0.5">
-          <p id="aira-welcome-title" className="text-sm font-medium">
-            Hi, I&apos;m {AI_ASSISTANT_NAME}
-          </p>
-          <p className="mt-0.5 text-xs leading-snug text-ink-muted">Ask about your leads, deals and tasks, or how any part of the CRM works.</p>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close welcome message"
-          className="-mt-1 -mr-1 grid size-7 shrink-0 place-items-center rounded-md text-ink-muted outline-none hover:bg-surface-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
-        >
-          <X className="size-3.5" aria-hidden="true" />
-        </button>
-      </div>
-      <ul aria-label="Suggested questions" className="mt-3 flex flex-wrap gap-1.5">
-        {starters.map((starter) => (
-          <li key={starter.question} className="max-w-full">
-            <button
-              type="button"
-              onClick={() => onAsk(starter.question)}
-              className="max-w-full rounded-full border border-line bg-surface px-2.5 py-1 text-left text-xs leading-snug text-ink outline-none hover:border-line-strong hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+      <span aria-hidden="true" data-testid="aira-welcome-accent" className="absolute inset-x-0 top-0 h-[3px] rounded-t-2xl bg-primary" />
+      <div className="px-4 pt-[18px] pb-4">
+        <div className="flex items-start gap-3">
+          <span aria-hidden="true" className="grid size-14 shrink-0 place-items-center rounded-full bg-primary-soft text-ink">
+            <AiraMark size={44} blinkOnce data-testid="aira-welcome-mark" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <span
+              data-testid="aira-welcome-new"
+              className="inline-flex rounded-full bg-brand-accent-soft px-2 py-0.5 text-[11px] leading-4 font-semibold text-brand-accent"
             >
-              {starter.question}
-            </button>
-          </li>
-        ))}
-      </ul>
+              New
+            </span>
+            <p id="aira-welcome-title" className="mt-1 text-[15px] leading-snug font-semibold">
+              Hi, I&apos;m {AI_ASSISTANT_NAME}
+            </p>
+            <p className="mt-0.5 text-[13px] leading-snug text-ink-muted">Ask about your leads, deals and tasks, or how any part of the CRM works.</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close welcome message"
+            className="-mt-1 -mr-1.5 grid size-7 shrink-0 place-items-center rounded-md text-ink-muted outline-none hover:bg-surface-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </button>
+        </div>
+        <ul aria-label="Suggested questions" className="mt-3.5 flex flex-wrap gap-1.5">
+          {starters.map((starter) => (
+            <li key={starter.question} className="max-w-full">
+              <button
+                type="button"
+                onClick={() => onAsk(starter.question)}
+                className="max-w-full rounded-full border border-line bg-surface px-3 py-1.5 text-left text-xs leading-snug text-ink outline-none hover:border-line-strong hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+              >
+                {starter.question}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+      {/* The pointer tail, aimed down at the capsule. */}
+      <span aria-hidden="true" data-testid="aira-welcome-tail" className="gs-aira-tail absolute right-10 -bottom-[7px] size-3.5 rotate-45 border-r border-b bg-surface" />
     </section>
   );
-});
+}

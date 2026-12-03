@@ -35,6 +35,9 @@ const EYES_AT = [
   { x: 30, y: 27 },
 ] as const;
 
+/** The antenna tip (D164): a small filled dot at (24, 7). */
+export const ANTENNA_TIP = { cx: 24, cy: 7, r: 2.5 } as const;
+
 /**
  * The assistant's mascot (D159): a minimal outline "assistant bot", drawn
  * exactly to the agreed shapes on a 48x48 grid (head, antenna, earpieces,
@@ -42,11 +45,16 @@ const EYES_AT = [
  * colour from a theme token (text-ink) and it follows light and dark.
  * Decorative: the button or heading next to it carries the name.
  *
- * Expressions (D154, D160), CSS classes only, no per-frame rendering:
+ * Expressions (D154, D160, D164), CSS classes only, no per-frame rendering:
  * - idle + animated: the eyes blink about every 6 seconds;
+ * - blinkOnce: a single blink shortly after it appears (the welcome card);
+ * - online: the antenna dot is moss and "breathes" (opacity 0.55 to 1, 3s)
+ *   while idle, a quiet "online" signal (the launcher);
+ * - glow: the antenna dot glows once for about 1.5s (the launcher's beacon);
  * - thinking: the head tilts, the eyes widen, the pupils centre and glance,
  *   and the smile becomes a straight line;
- * - prefers-reduced-motion: no blink, tilt or glance; while thinking only the
+ * - prefers-reduced-motion: no blink, breathing, glow, tilt or glance; the
+ *   antenna dot stays a still filled dot, and while thinking only the
  *   straight mouth changes, so the state is still visible without motion.
  */
 export function AiraMark({
@@ -54,6 +62,9 @@ export function AiraMark({
   strokeWidth,
   state = "idle",
   animated = false,
+  blinkOnce = false,
+  online = false,
+  glow = false,
   className,
   "data-testid": testId,
 }: {
@@ -61,12 +72,19 @@ export function AiraMark({
   strokeWidth?: number;
   state?: AiraMarkState;
   animated?: boolean;
+  blinkOnce?: boolean;
+  online?: boolean;
+  glow?: boolean;
   className?: string;
   "data-testid"?: string;
 }) {
   const reducedMotion = useReducedMotion();
   const thinking = state === "thinking";
-  const blink = !thinking && animated && !reducedMotion;
+  const blink = !thinking && animated && !blinkOnce && !reducedMotion;
+  const blinkOnceNow = !thinking && blinkOnce && !reducedMotion;
+  const glowing = glow && !reducedMotion;
+  // One animation per element: the glow replaces the breathing while it plays.
+  const breathing = !thinking && online && !glowing && !reducedMotion;
   const moving = thinking && !reducedMotion;
   const eye = moving ? EYE.thinking : EYE.idle;
   return (
@@ -88,10 +106,18 @@ export function AiraMark({
       <g className={cn("gs-aira-head", moving && "gs-aira-tilt")}>
         <rect x="9" y="16" width="30" height="22" rx="10" />
         <path d="M24 16 L24 9" />
-        <circle cx="24" cy="7" r="2.2" />
+        <circle
+          className={cn("gs-aira-antenna", online && "gs-aira-antenna-online", breathing && "gs-aira-breathe", glowing && "gs-aira-antenna-glow")}
+          data-testid="aira-antenna"
+          cx={ANTENNA_TIP.cx}
+          cy={ANTENNA_TIP.cy}
+          r={ANTENNA_TIP.r}
+          fill="currentColor"
+          stroke="none"
+        />
         <rect x="4" y="23" width="4" height="9" rx="2" />
         <rect x="40" y="23" width="4" height="9" rx="2" />
-        <g className={cn("gs-aira-eyes", blink && "gs-aira-blink")}>
+        <g className={cn("gs-aira-eyes", blink && "gs-aira-blink", blinkOnceNow && "gs-aira-blink-once")}>
           {EYES_AT.map((at) => (
             <circle key={at.x} cx={at.x} cy={at.y} r={eye.radius} />
           ))}

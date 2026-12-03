@@ -216,16 +216,27 @@ there is no path where hiding a button is the actual security control.
 ## AI features
 
 Optional, off by default, and the CRM works the same without them. Plan and
-decisions: `docs/decisions.md` D106–D163.
+decisions: `docs/decisions.md` D106–D177.
 
-**Built so far:** the shared AI foundation and **Draft message with AI** on lead
-and deal pages: an Email | WhatsApp switch, a purpose and tone, an editable draft
-per channel, then Copy / Open in mail / Open WhatsApp / Save as note. The first
-"Open in mail" asks once where to open it (Gmail, Outlook, or your computer's
-default mail app) and remembers the choice in that browser; a "Change" link
-switches it. Phones and tablets go straight to the device's mail app (D115).
-The CRM never sends anything: you press Send in your own app. The prospect's
-phone number is never sent to the AI (D114).
+**Built so far:** the shared AI foundation and **Draft with Aira** on lead and
+deal pages (D108, D114, D115, D168–D176): a side sheet (full screen on a phone)
+with two modes, **New follow-up** and **Reply to customer** (paste the
+customer's message; email addresses and phone numbers are removed in the
+browser and again on the server, and "Aira understood" shows their intent and
+a tone chip from the same AI call). A compact settings row: Email | WhatsApp,
+purpose, tone and language (English, Tamil or Hindi; names, amounts and dates
+kept as written; the choice is remembered). "Context used" (collapsed) lists
+what the draft is based on: latest activity, last contact, deal stage,
+quotation status, lead score; never contact details. The draft has three
+subject suggestions, an editable body, quick edits (Shorter, More formal,
+Friendlier, Add urgency, or "Change it to…"), Copy, Open in mail / Open
+WhatsApp, Regenerate, Save as template (saved per user, a Templates popover
+applies them), Log as activity (a note, only after you confirm the title) and a
+suggested next follow-up date that becomes a task only when you click Create
+task. The first "Open in mail" asks once where to open it (Gmail, Outlook, or
+your computer's default mail app) and remembers it; phones go straight to the
+device's mail app (D115). The CRM never sends anything: you press Send in your
+own app.
 
 **AI lead scoring** (D116–D120): a "Lead score" card on the lead page shows a
 score from 0 to 100, a Hot (70+) / Warm (40–69) / Cold band, 2–4 plain
@@ -280,13 +291,17 @@ drawn to fixed shapes in currentColor (D159) and blinks when idle (D154).
 While a question loads it tilts its head, widens its eyes, glances and
 straightens its mouth, next to "Aira is working on it" with three fading
 dots; under reduced motion only the mouth changes (D160). The launcher is a
-capsule with the mascot in a circle, "Ask Aira", a page-aware second line and
-a Ctrl J / Cmd J keycap; on phones it is just the round mark (D156). A quiet
-radar of two thin rings (D161) plays twice after load, then once every 30
-seconds, never while the panel is open, the launcher is hovered or focused, or
-the tab is hidden (D155). On a first visit a small
-welcome card offers two starter questions once and never opens the panel by
-itself (D157). Under reduced motion none of it moves.
+capsule with a soft moss glow and border, the mascot in a tinted circle with a
+filled antenna dot that gently "breathes", "Ask Aira", a page-aware second
+line and a Ctrl J / Cmd J keycap; on phones it is just the round mark (D156,
+D164). A radar of two rings plays twice after load, then every 15 seconds;
+every 45 seconds it is a "beacon" instead (three rings, the capsule lifts 3px
+once, the antenna dot glows). Never while the panel is open, the launcher is
+hovered or focused, the tab is hidden or the welcome card shows; all values
+live in `RADAR` in `aira-launcher.tsx` (D165, D166). On a first visit a
+320px welcome card with a "New" pill arrives with one beacon, stays about 20
+seconds (paused while hovered or focused), offers two starter questions and
+never opens the panel by itself (D167). Under reduced motion none of it moves.
 
 Aira also answers **how-to and product questions** ("how do I convert a
 lead?", "what is the Reports module for?") from a built-in guide to the app
@@ -317,8 +332,14 @@ If the key or model is missing the API still starts; AI endpoints answer
 
 **Endpoints** (all under `/api/v1/ai`): `GET /status` (any signed-in user),
 `POST /follow-up` (`ai:use` plus `leads:read` or `deals:read`; takes
-`channel` `EMAIL` or `WHATSAPP`), `GET /recipient` (which contact details a record
-has), `GET /usage`
+`channel` `EMAIL` or `WHATSAPP`, `mode` `NEW` or `REPLY` with `customerMessage`,
+`language` `ENGLISH|TAMIL|HINDI` (anything else is English), and an optional
+`revision` for the quick edits; answers with the draft, `subjectVariants`,
+`understood`, `contextItems` and `nextFollowUp`), `GET /follow-up/context`
+(the panel's record line and "Context used" items; no AI call),
+`GET|POST /templates` and `PATCH|DELETE /templates/:id` (the signed-in user's
+own saved templates; `ai:use`; at most 50 each), `GET /recipient` (which
+contact details a record has), `GET /usage`
 (Admin; shown in Settings → Organisation), `POST /leads/:id/score` and
 `POST /leads/score-batch` (`{ "leadIds": [...] }` up to 20, or
 `{ "mode": "unscored", "limit": 5 }`; both need `ai:use` plus `leads:write`;
@@ -337,7 +358,9 @@ read permission) takes `{ "messages": [{ "role": "user", "content": "..." }] }`
 
 **Rules the code follows:** CRM code only talks to our `AiProvider` interface
 (one file imports Google's SDK); the model only sees fields a context builder
-picked by name (no phone numbers, password hashes or other users' data);
+picked by name (no phone numbers, password hashes or other users' data), and
+every email address and phone number is removed from free text before it is
+sent (one shared function, `redactContactDetails` in `packages/shared`);
 customer-written text is wrapped in `<untrusted_enquiry>` tags and every model
 answer is validated with Zod; every call has a timeout, per-user and
 per-organisation limits, and a usage row (metadata only — never the prompt or

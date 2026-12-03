@@ -4,6 +4,8 @@ import {
   type LeadScoreSummaryResponse,
   type AiStatusResponse,
   type AiUsageResponse,
+  type DraftContextResponse,
+  type EmailTemplatesListResponse,
   type FollowUpRecipientResponse,
   type FollowUpRecordType,
 } from "@growspark/shared";
@@ -57,6 +59,32 @@ export function useFollowUpRecipient(recordType: FollowUpRecordType, recordId: s
       apiGet<FollowUpRecipientResponse>(`/api/v1/ai/recipient?recordType=${recordType}&recordId=${encodeURIComponent(recordId)}`),
     enabled,
     staleTime: 0,
+    retry: false,
+  });
+}
+
+/**
+ * The draft panel's record line and "Context used" items (D170): no AI call,
+ * no counting against the limits. Fetched while the panel is open.
+ */
+export function useDraftContext(recordType: FollowUpRecordType, recordId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [AI_QUERY_KEY_ROOT, "draft-context", recordType, recordId],
+    queryFn: () =>
+      apiGet<DraftContextResponse>(`/api/v1/ai/follow-up/context?recordType=${recordType}&recordId=${encodeURIComponent(recordId)}`),
+    enabled,
+    staleTime: 0,
+    retry: false,
+  });
+}
+
+/** The signed-in user's saved templates (D173). */
+export const EMAIL_TEMPLATES_QUERY_KEY = [AI_QUERY_KEY_ROOT, "templates"] as const;
+export function useEmailTemplates(enabled: boolean) {
+  return useQuery({
+    queryKey: EMAIL_TEMPLATES_QUERY_KEY,
+    queryFn: () => apiGet<EmailTemplatesListResponse>("/api/v1/ai/templates"),
+    enabled,
     retry: false,
   });
 }

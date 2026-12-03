@@ -14,6 +14,7 @@ import { HotLeadsCard } from "@/components/ai/hot-leads-card";
 import { LeadQualityPanel } from "@/components/ai/lead-quality-panel";
 import { LeadsPageClient } from "@/components/leads/leads-page-client";
 import { AI_SCORE, jsonResponse, leadFixture, renderWithClient, stubFetch } from "./lead-score-fixtures";
+import { DRAFT_COPY } from "@/lib/draft-presentation";
 
 /** Part C (D124, D129, D131): batch dialog, Today card, Reports lead quality panel. */
 
@@ -138,7 +139,7 @@ describe("Today: Hot leads needing attention", () => {
     expect(listCall).toContain("sort=aiScore%3Adesc");
     expect(listCall).toContain("pageSize=5");
     fireEvent.click(screen.getByRole("button", { name: "Draft message to Meera" }));
-    expect(await screen.findByRole("dialog", { name: /Draft message with AI/ })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: new RegExp(DRAFT_COPY.title) })).toBeTruthy();
   });
 
   it("'Mine' narrows to leads I own", async () => {

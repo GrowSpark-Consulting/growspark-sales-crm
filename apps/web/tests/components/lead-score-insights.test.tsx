@@ -12,6 +12,7 @@ import { LEAD_SCORE_CONFIG } from "@growspark/shared";
 import { LeadScoreCard } from "@/components/ai/lead-score-card";
 import { scoringRuleRows } from "@/components/ai/how-score-is-calculated";
 import { AI_SCORE, DETAILS, leadFixture, renderWithClient, stubFetch } from "./lead-score-fixtures";
+import { DRAFT_COPY } from "@/lib/draft-presentation";
 
 /** Part B (D126-D128): recommended next action, "Boost this score", "How is this calculated?". */
 
@@ -61,11 +62,11 @@ describe("Recommended next action", () => {
     expect((within(dialog).getByLabelText(/Subject/) as HTMLInputElement).value).toBe("Follow up with Asha");
   });
 
-  it("Draft message with AI opens the existing draft panel (no AI call until Generate)", async () => {
+  it("Draft with the assistant opens the existing draft panel (no AI call until Generate)", async () => {
     const calls = stubFetch();
     renderWithClient(<LeadScoreCard lead={hotQuiet()} />);
-    fireEvent.click(within(await screen.findByTestId("next-action")).getByRole("button", { name: /Draft message with AI/ }));
-    expect(await screen.findByRole("dialog", { name: /Draft message with AI/ })).toBeTruthy();
+    fireEvent.click(within(await screen.findByTestId("next-action")).getByRole("button", { name: DRAFT_COPY.button }));
+    expect(await screen.findByRole("dialog", { name: new RegExp(DRAFT_COPY.title) })).toBeTruthy();
     expect(calls.some((c) => c.url.endsWith("/ai/follow-up"))).toBe(false);
   });
 });

@@ -26,12 +26,15 @@ describe('follow-up context builder: whitelist', () => {
     const lead = await createAiTestLead(tenant);
     const context = await buildFollowUpContext(ctx, { recordType: 'lead', recordId: lead.id });
 
-    expect(Object.keys(context).sort()).toEqual(['activities', 'contextUsed', 'enquiry', 'organisation', 'quotation', 'record', 'sender', 'to']);
-    expect(context.organisation).toEqual({ name: tenant.organization.name, website: 'https://org.example', phone: '+911122334455', email: 'hello@org.example' });
+    expect(Object.keys(context).sort()).toEqual(['activities', 'contextUsed', 'enquiry', 'lastContact', 'organisation', 'quotation', 'record', 'sender', 'to']);
+    expect(context.organisation).toEqual({
+      name: tenant.organization.name, website: 'https://org.example', phone: '+911122334455', email: 'hello@org.example', timezone: tenant.organization.timezone,
+    });
     expect(context.sender).toEqual({ name: 'Test Admin' });
     expect(context.record).toEqual({
-      type: 'lead', firstName: 'Meera', lastName: 'Iyer', company: 'Iyer Textiles', jobTitle: 'Operations Head', source: tenant.leadSource.name, status: 'NEW',
+      type: 'lead', firstName: 'Meera', lastName: 'Iyer', company: 'Iyer Textiles', jobTitle: 'Operations Head', source: tenant.leadSource.name, status: 'NEW', score: null,
     });
+    expect(context.lastContact).toBeNull();
     expect(context.enquiry).toBe('We want to automate our order tracking workflow.');
   });
 

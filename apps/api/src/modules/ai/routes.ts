@@ -23,13 +23,21 @@ import {
   type FollowUpRecipientQuery,
   type FollowUpRecordType,
   type FollowUpRequest,
+  createEmailTemplateSchema,
+  draftContextResponseSchema,
+  emailTemplateResponseSchema,
+  emailTemplatesListResponseSchema,
+  renameEmailTemplateSchema,
+  type CreateEmailTemplateInput,
+  type RenameEmailTemplateInput,
 } from '@growspark/shared';
 import type { RequestContext } from '../../lib/context.js';
 import { loadFollowUpRecipient } from './context/recipient.js';
 import { defineRoute } from '../../lib/route-registry.js';
 import { ApiError } from '../../middleware/error-handler.js';
 import { isAiAvailable } from './config.js';
-import { generateFollowUp } from './followUp/follow-up.service.js';
+import { generateFollowUp, getFollowUpContextSummary } from './followUp/follow-up.service.js';
+import { createEmailTemplate, deleteEmailTemplate, listEmailTemplates, renameEmailTemplate } from './templates/email-templates.service.js';
 import { scoreLead, scoreLeadsBatch } from './leadScore/lead-score.service.js';
 import { getLeadScoreSummary } from '../leads/leads.service.js';
 import { getAiUsageSummary } from './usage.js';
@@ -124,6 +132,91 @@ export function registerAiRoutes(app: Application): void {
         res
           .status(200)
           .json(followUpRecipientResponseSchema.parse({ data: { hasEmail: recipient.email !== null, hasPhone: recipient.phone !== null } }));
+      } catch (err) {
+        next(err);
+      }
+    },
+  });
+
+  // The AI draft panel (D170): the record line and the "Context used" items,
+  // built by the same code as the prompt. Not an AI call, not counted.
+  defineRoute({
+    app,
+    method: 'get',
+    path: '/api/v1/ai/follow-up/context',
+    auth: PERMISSIONS.AI_USE,
+    validate: { query: followUpRecipientQuerySchema },
+    handler: async (req, res, next) => {
+      try {
+        const ctx = req.ctx!;
+        const query = req.validatedQuery as FollowUpRecipientQuery;
+        requireRecordView(ctx, query.recordType);
+        res.status(200).json(draftContextResponseSchema.parse({ data: await getFollowUpContextSummary(ctx, query) }));
+      } catch (err) {
+        next(err);
+      }
+    },
+  });
+
+  // The AI draft panel (D173): saved favourite templates, the signed-in user's own only.
+  defineRoute({
+    app,
+    method: 'get',
+    path: '/api/v1/ai/templates',
+    auth: PERMISSIONS.AI_USE,
+    handler: async (req, res, next) => {
+      try {
+        res.status(200).json(emailTemplatesListResponseSchema.parse({ data: await listEmailTemplates(req.ctx!) }));
+      } catch (err) {
+        next(err);
+      }
+    },
+  });
+
+  defineRoute({
+    app,
+    method: 'post',
+    path: '/api/v1/ai/templates',
+    auth: PERMISSIONS.AI_USE,
+    validate: { body: createEmailTemplateSchema },
+    handler: async (req, res, next) => {
+      try {
+        const data = await createEmailTemplate(req.ctx!, req.body as CreateEmailTemplateInput);
+        res.status(201).json(emailTemplateResponseSchema.parse({ data }));
+      } catch (err) {
+        next(err);
+      }
+    },
+  });
+
+  defineRoute({
+    app,
+    method: 'patch',
+    path: '/api/v1/ai/templates/:id',
+    auth: PERMISSIONS.AI_USE,
+    validate: { params: idParamSchema, body: renameEmailTemplateSchema },
+    handler: async (req, res, next) => {
+      try {
+        const { id } = req.params as unknown as IdParam;
+        const data = await renameEmailTemplate(req.ctx!, id, req.body as RenameEmailTemplateInput);
+        res.status(200).json(emailTemplateResponseSchema.parse({ data }));
+      } catch (err) {
+        next(err);
+      }
+    },
+  });
+
+  defineRoute({
+    app,
+    method: 'delete',
+    path: '/api/v1/ai/templates/:id',
+    auth: PERMISSIONS.AI_USE,
+    validate: { params: idParamSchema },
+    handler: async (req, res, next) => {
+      try {
+        const { id } = req.params as unknown as IdParam;
+        await deleteEmailTemplate(req.ctx!, id);
+        res.status(204).end();
       } catch (err) {
         next(err);
       }

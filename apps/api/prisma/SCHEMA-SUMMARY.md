@@ -600,6 +600,36 @@ FKs: organization_id → organizations.id; user_id → users.id. No CHECKs.
 `record_id` is deliberately not a foreign key (it points at a lead or a deal,
 named by `record_type`).
 
+## email_templates (D173, migration `20261202120000_add_email_templates`)
+
+Saved favourite templates for the AI draft panel, **per user**: every query
+is scoped by `organization_id` AND `user_id`, so a user only ever sees,
+renames or deletes their own. Personal drafting aids, not business records:
+a delete removes the row (with an `email_template.deleted` audit row holding
+the name only); nothing references a template.
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| id | uuid | NO | (client: uuid7) |
+| organization_id | uuid | NO | |
+| user_id | uuid | NO | |
+| name | text | NO | |
+| subject | text | YES | (null for a WhatsApp template) |
+| body | text | NO | |
+| language | draft_language (enum) | NO | 'ENGLISH' |
+| purpose | text | YES | (a follow-up purpose or REPLY, checked by packages/shared) |
+| created_at | timestamptz(3) | NO | now() |
+| updated_at | timestamptz(3) | NO | |
+
+PK: id. Index: `email_templates_organization_id_user_id_updated_at_idx`
+(organization_id, user_id, updated_at). FKs: organization_id →
+organizations.id; user_id → users.id. CHECKs (hand-written):
+`email_templates_name_length_check` (char_length(name) BETWEEN 1 AND 80),
+`email_templates_subject_length_check` (subject IS NULL OR
+char_length(subject) <= 120), `email_templates_body_length_check`
+(char_length(body) BETWEEN 1 AND 2500). The API also caps each user at 50
+templates (`EMAIL_TEMPLATE_LIMIT`).
+
 ## Enum types
 
 | Enum (DB type name) | Values |
@@ -616,6 +646,7 @@ named by `record_type`).
 | notification_type | LEAD_ASSIGNED, DEAL_ASSIGNED, TASK_DUE_TODAY, TASK_OVERDUE, NEW_ENQUIRY, QUOTATION_ACCEPTED, QUOTATION_REJECTED |
 | ai_feature | FOLLOW_UP, LEAD_SCORE, ASSISTANT |
 | ai_usage_status | OK, ERROR, RATE_LIMITED |
+| draft_language | ENGLISH, TAMIL, HINDI |
 
 Enum values themselves are not snake_cased (only the type names are, per the
 brief's "Enums mapped to snake_case type names").

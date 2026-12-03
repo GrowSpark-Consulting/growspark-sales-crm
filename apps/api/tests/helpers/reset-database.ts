@@ -16,6 +16,7 @@ const APPLICATION_TABLES = [
   'deal_contacts',
   'deal_stage_histories',
   'deals',
+  'email_templates',
   'lead_conversions',
   'lead_sources',
   'lead_status_histories',

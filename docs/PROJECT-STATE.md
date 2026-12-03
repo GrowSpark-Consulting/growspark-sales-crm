@@ -2078,6 +2078,20 @@ skipping D3/D5, presumably reserved in the user's own roadmap).
 - D161 — Radar: 30px spread, 0.4 start, 1.5px, 5.5s, second ring 1.5s later (`RADAR` in aira-launcher.tsx); light uses `--primary-hover`, dark `--primary` (about 2:1 at the start in both); schedule unchanged
 - D162 — Panel subtitle "Read-only assistant" (`ASSISTANT_SUBTITLE`); welcome card 280px
 - D163 — Differences from the polish request (reduced-motion eyes at rest, still dots, header line aria-hidden, pupil touches the ring)
+- D164 — Launcher presence: one moss tint (`--gs-aira-tint`: light `--primary-hover`, dark `--primary`), 1.5px border at 45%, soft moss glow, `--primary-soft` mascot circle, semibold label; antenna tip a filled dot everywhere, moss and breathing (0.55–1, 3s) on the launcher
+- D165 — Radar every 15s (two plays 1.5s after load), rings 40px / 0.55 / 1.5px / 3.5s, second 1.2s later, all in `RADAR`; one chained timer; contrast at 0.55: light `--primary-hover` 2.73:1, dark `--primary` 3.43:1
+- D166 — Beacon every third tick (45s): three rings at 0/0.6/1.2s, capsule lifts 3px once (700ms), antenna glow 1.5s; skipped beacons not queued; also once on the welcome card's arrival; hover-lift transition fixed (`translate`)
+- D167 — Welcome card: 320px, 3px primary bar, larger soft shadow, "New" pill, 44px mark blinking once, pointer tail, 350ms slide/fade/scale with one beacon, 20s with hover/focus pause
+- D168 — Quick edits (Shorter, More formal, Friendlier, Add urgency, Change it to…) re-run on the on-screen draft via `revision`; one counted AI call each
+- D169 — Draft language English/Tamil/Hindi (`language`, unknown → English), keep-exactly list and mixed-language line in the prompt, bigger token budget for Tamil/Hindi, remembered in `growspark.ai.draftLanguage`
+- D170 — Smarter context (last contact, lead score, stage, quotation status, latest activity); shared `redactContactDetails` removes emails/phones from all free text; `GET /ai/follow-up/context`; `contextItems` in the response
+- D171 — "Reply to customer": pasted message stripped of contact details in the browser and the API; `understood` + `customerTone` from the same call; bubbles, paste box, tone chip
+- D172 — Three subject lines (`altSubjects` → `subjectVariants`), as chips that fill the subject field
+- D173 — Saved templates per user: migration `20261202120000_add_email_templates` (table `email_templates`, enum `draft_language`), `/ai/templates` CRUD (`ai:use`, own only, 50 max, audited); applied to `crm_test` only
+- D174 — Next follow-up rule (2/3 working days by purpose or reply, hot −1, cold +2, before quotation expiry, 10:00 org time), `basis` code; a task only on "Create task"
+- D175 — "Draft with Aira" panel redesign: sheet, header, mode control, settings pills (native selects), context strip, states, keyboard, reused Aira pieces (`SkeletonLines`, `useCopyToClipboard`, `ErrorCard`), copy in `DRAFT_COPY`
+- D176 — "Log as activity" (confirmed, editable title, NOTE) replaces "Save as note"
+- D177 — Differences from the request (understood strip arrives with the draft, native selects, templates migration asked and approved, rule-based cadence, etc.)
 
 ## 10. Gotchas and lessons learned
 
@@ -2571,7 +2585,8 @@ skipping D3/D5, presumably reserved in the user's own roadmap).
   column and the pipeline board's card subtitle look names up from the first
   100 companies only (needs the company name on deal list responses — the
   user's call). Resume prompt: `docs/DAY-6B-HANDOVER-PROMPT.md`.
-- **Aira (D147–D163) is built (2026-12-02), not committed**: the assistant renamed, Ctrl+J, page-aware starters, the panel redesign, then the mascot, capsule launcher, radar and welcome card (D153–D158), then the assistant-bot mascot, visible thinking state, wider radar and subtitle (D159–D163). Next: the user's browser check (both themes, phone width, reduced motion, keyboard, blink, thinking glance, radar timing, welcome card), then commit. No migration.
+- **Aira polish and Draft with Aira (D164–D177) are built (2026-12-02), not committed.** Part A: launcher glow and border, breathing antenna dot, 15s radar with a 45s beacon, richer 20s welcome card. Part B: the redesigned "Draft with Aira" panel with Reply to customer, Tamil/Hindi, quick edits, three subject lines, saved templates, Log as activity and the next follow-up task. **Migration `20261202120000_add_email_templates` is applied to `crm_test` only**: the user runs `pnpm db:migrate` (crm_dev) before trying templates locally, and `pnpm staging:migrate` before pushing (the new API reads the new table). Next: the user's browser check (session log 2026-12-02, polish 4), review, commit.
+- **Aira (D147–D163) was built (2026-12-02) and committed (195aacc)**: the assistant renamed, Ctrl+J, page-aware starters, the panel redesign, then the mascot, capsule launcher, radar and welcome card (D153–D158), then the assistant-bot mascot, visible thinking state, wider radar and subtitle (D159–D163). Next: the user's browser check (both themes, phone width, reduced motion, keyboard, blink, thinking glance, radar timing, welcome card), then commit. No migration.
 - **AI Day 3 (Ask AI) was built (2026-12-02, D134–D141) and committed with its follow-up (D142–D146).**
   Next: the user's real-key browser check (session log 2026-12-02), review,
   commit, add `AI_ORG_MINUTE_LIMIT` in Render (optional; default 12), push,
@@ -2586,6 +2601,7 @@ skipping D3/D5, presumably reserved in the user's own roadmap).
 
 ## 14. Open questions and unverified items
 
+- **Aira polish and Draft with Aira (D164–D177) have not been seen in a browser, and no real Gemini call has drafted in Tamil or Hindi, replied to a pasted message, or produced subject alternatives.** Component tests cover behaviour (radar and beacon schedule with fake timers, glow and border classes, filled antenna dot, welcome card size, pill, 20s and hover pause; the panel's header, modes, settings, context strip, subject chips, quick edits, reply bubbles, understood strip, loading, error and empty states, templates, Log as activity, Create task, keyboard, reduced motion, no hex colours). Not verified: how the glow, rings and beacon actually look on both canvases, the welcome card's tail position against the capsule, the native pill selects' open lists in dark mode (browser-dependent), the sheet on a phone, real Tamil/Hindi quality and whether the model keeps names and numbers exactly, and whether it reliably returns `altSubjects`, `understood` and `customerTone`. The 15s radar plus 45s beacon is more frequent than before: if it feels busy in daily use, the values are all in `RADAR`.
 - **Aira (D147–D163) has not been seen in a browser** (including the bot mascot's tilt and glance at 32px, and the radar's visibility on the light canvas). Component tests cover behaviour (visibility, capsule text and keycap, phone mark, Ctrl+J, Esc, reduced-motion classes, mascot shapes and expression classes, radar schedule with fake timers, welcome card, page starters, record context, greeting, skeleton, Jump to latest, Copied, escaping, error cards), but not the look: both themes, phone width and safe areas, the capsule and its overlapping circle, the blink and glance, the radar rings, the welcome card, the slide-in, the toast position against the launcher, and real screen-reader output. The real model's use of the CURRENT PAGE section ("Tell me about this lead") is also unverified.
 - **Ask AI follow-up (D142–D146) is tested with the fake provider only.** How well the real model routes how-to versus data questions, copes with Hinglish and typos, asks clarifying questions and follows up is for the user's real-key check (session log 2026-12-02, follow-up).
 - **AI Day 3 (Ask AI, D134–D141) has not been clicked through in a browser, and no real Gemini call has run the tool loop.** (Update 2026-12-02: the user confirmed a two-round deal question worked with the real key, so the thought-signature fix holds.) The thought-signature fix (D134) is proven only against the SDK's documented response shape with a fake client; a real Gemini 3 model must answer a question that needs two tool rounds (see the 2026-12-02 session log for the exact checks). Also unverified: the panel in both themes and at phone width, focus/Esc behaviour with a real screen reader, and how often the free tier's per-minute quota cuts a question short. No migration; no new dependency.
@@ -4370,3 +4386,66 @@ log just records that a session happened and what it covered.
   warnings); apps/api 972/972 (116 files); apps/web 465/465 (47 files).
   Nothing committed or pushed; nothing run against staging; no `.env` read
   or edited; no migration or dependency.
+
+### 2026-12-02 (AI integration, Day 3 polish 4) — Aira noticeable; Draft with Aira upgrades and redesign (D164–D177)
+
+- **Rules for the session** (from the user): no commit or push; nothing on
+  staging; no `.env` read or edited; no package installed; fake provider only
+  in tests; stop and ask if a migration is needed. Followed. B5's templates
+  needed a migration: the work stopped and asked; the user approved a real
+  table, a local migration file, and applying nothing to staging.
+- **Part A (D164–D167)**: launcher capsule with one moss tint
+  (`--gs-aira-tint`), 1.5px border at 45%, soft glow, `--primary-soft` mascot
+  circle, semibold label; the antenna tip is a filled dot everywhere, moss and
+  breathing on the launcher. Radar every 15s (40px, 0.55, 1.5px, 3.5s, 1.2s
+  apart) with a beacon every 45s (three rings, 3px lift, antenna glow); one
+  chained timer; every value in `RADAR`. Welcome card 320px with a primary
+  bar, "New" pill, 44px mark blinking once, tail, 350ms entrance with a
+  beacon, 20s with hover/focus pause. Found and fixed: the hover lift never
+  eased (Tailwind v4 `translate` vs `transform`).
+- **Part B (D168–D176)**: `POST /ai/follow-up` gains `mode` (NEW/REPLY with
+  `customerMessage`), `language` (English/Tamil/Hindi, unknown → English) and
+  `revision` (quick edits); the response gains `mode`, `language`,
+  `subjectVariants`, `understood`, `contextItems`, `nextFollowUp`. New
+  `GET /ai/follow-up/context` and `/ai/templates` CRUD. Context adds last
+  contact and lead score; all free text has emails and phone numbers removed
+  by the new shared `redactContactDetails` (`packages/shared/src/redact.ts`,
+  also used by lead scoring now). Cadence rules in
+  `modules/ai/followUp/cadence.ts`; templates in
+  `modules/ai/templates/email-templates.service.ts`; `orgDateTimeToUtc` in
+  `lib/org-time.ts`. The product guide describes the new panel.
+- **Migration**: `20261202120000_add_email_templates` (enum `draft_language`,
+  table `email_templates`, three CHECKs), generated with `prisma migrate
+  diff`, applied to `crm_test` only (`prisma migrate deploy` with the
+  documented `crm_test` URL from `.env.example` set inline). SCHEMA-SUMMARY
+  updated; `email_templates` added to the test reset list.
+- **Web**: `components/ai/draft-message-with-ai.tsx` rewritten (still
+  `DraftMessageWithAi`), new `components/ai/draft-parts.tsx` and
+  `lib/draft-presentation.ts` (`DRAFT_COPY`); `SkeletonLines` and
+  `useCopyToClipboard` extracted from `aira-conversation.tsx`;
+  `useDraftContext`, `useEmailTemplates` in `hooks/use-ai.ts`; the score
+  card's shortcut reads "Draft with Aira". `globals.css`: launcher tint,
+  glow, beacon, breathing, welcome card, draft card, paste box, pill selects.
+- **Tests**: API new `tests/ai/draft-upgrades.test.ts`,
+  `tests/ai/email-templates.test.ts`, `tests/ai/cadence.test.ts`; updated
+  `follow-up.test.ts`, `context.test.ts`, `product-guide.test.ts`. Web
+  rewritten `draft-message-with-ai.test.tsx`, `aira-launcher.test.tsx`;
+  updated `aira-mark.test.tsx`, `lead-score-insights.test.tsx`,
+  `lead-score-part-c.test.tsx`; new `tests/lib/draft-presentation.test.ts`.
+- **Verification**: `pnpm typecheck` clean; `pnpm lint` 0 errors (the same 3
+  old warnings in form files); **apps/api 1040/1040 (119 files)**, up from
+  972; **apps/web 525/525 (48 files)**, up from 465. The first full API run
+  had 7 failures, all ~10s timeouts in two files this work did not touch
+  (`tests/shared/whatsapp-number.test.ts`, `tests/lib/sample-seed-guard.test.ts`);
+  both passed alone (14/14) and the whole suite then passed 1040/1040. It
+  matches the unexplained "7 failures once" flake logged on 2026-12-02 (Day 3
+  follow-up); the error text was again lost to the output filter. If it
+  recurs, keep the full output (`pnpm test > file`).
+- **Ports**: 3000 and 4000 were held at the start by dev servers this session
+  did not start (PIDs 21024, 8696); left alone.
+- **Still the user's**: `pnpm db:migrate` (crm_dev) for the templates table,
+  the browser check (both themes, phone width, reduced motion), a real-key try
+  of Tamil/Hindi drafts and Reply to customer, review, commit; before pushing,
+  `pnpm staging:migrate` from `apps/api` together with the deploy.
+- Nothing committed or pushed; nothing run against staging; no `.env` read or
+  edited; no dependency added.

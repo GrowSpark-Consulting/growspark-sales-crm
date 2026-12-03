@@ -58,6 +58,13 @@ export function orgDateBounds(date: string, timeZone: string): InstantBounds {
   return orgCalendarDayBounds(Number(match[1]), Number(match[2]), Number(match[3]), timeZone);
 }
 
+/** The UTC instant of a local time on an organisation calendar date (YYYY-MM-DD), e.g. 10:00 for a suggested task. */
+export function orgDateTimeToUtc(date: string, hour: number, minute: number, timeZone: string): Date {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!match) throw new RangeError('Expected an ISO calendar date');
+  return localDateTimeToUtc({ year: Number(match[1]), month: Number(match[2]), day: Number(match[3]), hour, minute, second: 0 }, timeZone);
+}
+
 export function addOrgDays(date: Date, days: number, timeZone: string): Date {
   const local = zonedParts(date, timeZone);
   const target = new Date(Date.UTC(local.year, local.month - 1, local.day + days));

@@ -6078,3 +6078,320 @@ This updates D155's look; the schedule is unchanged.
 - The waiting avatar (32px) is 8px wider than the answer avatar (24px), so
   the bubble's left edge shifts by 8px when the answer replaces it.
 - The antenna tip is an outline circle: the request gives no fill for it.
+
+## D164 — The launcher gets more presence; the antenna dot is filled and "breathes" (2026-12-02)
+
+User feedback: the capsule was too minimal to notice. This updates D156's
+look; its layout, sizes, text, keycap and behaviour are unchanged.
+
+- One moss tint for the launcher, `--gs-aira-tint` in `globals.css`:
+  `--primary-hover` in light, `--primary` in dark (the same choice as the
+  radar, D165). It replaces D161's `--gs-aira-radar`.
+- Capsule: a 1.5px border in that tint at 45%, and a soft moss glow under
+  the small shadow (`--shadow-sm`, then `0 4px 18px -2px` of the tint at
+  30%), so it shows on both canvases without moving. Hover and focus firm the
+  border to 70%.
+- The mascot circle is filled with `--primary-soft` (was plain surface) and
+  has the same border. "Ask Aira" is semibold (was medium).
+- Contrast, computed from the tokens: ink on the capsule surface 15.9:1
+  (light) and 13.2:1 (dark); ink on the `--primary-soft` circle 13.4:1 and
+  10.7:1; the moss dot on it 6.1:1 and 6.3:1. The 45% border is 2.25:1 on
+  the light surface and 2.67:1 on the dark one: below the 3:1 used for input
+  edges, which is fine here because the button is identified by its label,
+  mascot and shadow, and 45% is what was asked for.
+- The antenna tip (D159's outline circle at r 2.2) is now a small filled dot,
+  r 2.5, fill currentColor, no stroke, everywhere the mascot appears
+  (`ANTENNA_TIP` in `aira-mark.tsx`). In the launcher only (`online` prop) it
+  is moss (`--primary`) and "breathes": opacity 1 to 0.55 and back over 3s,
+  while idle. Under reduced motion it is a still filled dot.
+
+## D165 — Radar: every 15 seconds, stronger rings, one timer (2026-12-02)
+
+Replaces D155's 30-second schedule and D161's ring values.
+
+- All values live in `RADAR` in `aira-launcher.tsx`: first delay 1.5s, two
+  first plays, a tick every 15s, every third tick a beacon (D166), rings
+  widening 40px from 0.55 to 0 opacity over 3.5s ease-out, 1.5px wide, the
+  second ring 1.2s after the first. CSS reads them through custom properties;
+  each ring's delay is set inline from the same constant.
+- Colour, checked against the page canvas (`--bg`) at the 0.55 start (the
+  launcher test computes these from `design-tokens.css`):
+
+  | Token | Light | Dark |
+  |---|---|---|
+  | moss `--primary` | 2.48:1 | 3.43:1 |
+  | `--primary-hover` | 2.73:1 | 3.89:1 |
+
+  Light uses `--primary-hover` (2.73:1) and dark keeps `--primary` (3.43:1):
+  both above the requested 2.5:1.
+- One timer at a time: a chained `setTimeout` (first play, then one tick
+  every 15s); a run ends on its last ring's `animationend`, and a repeat (the
+  second first play) starts from there. No interval, no infinite CSS
+  animation, no per-frame rendering. A test checks there is never more than
+  one pending timer.
+- Suppression unchanged from D155: nothing while the panel is open, the
+  launcher is hovered or focused, the tab is hidden, or the welcome card is
+  showing or due; a tick that falls then is skipped, not queued. None under
+  reduced motion (no timer at all).
+
+## D166 — The beacon, every 45 seconds (2026-12-02)
+
+- Every third tick (45s, 90s, ...) plays the beacon instead of the ripple.
+  Ticks are counted whether or not they played, so the beacon stays on the
+  45-second rhythm; a beacon tick that is suppressed is skipped and the next
+  tick is a plain ripple.
+- The beacon: three rings at 0, 0.6s and 1.2s (same look as the ripple); the
+  capsule lifts 3px and settles once over 700ms ease-out (`gs-aira-lift`,
+  animating `transform`); the antenna dot glows once for about 1.5s (a
+  translucent moss halo, its stroke widening from 0 to 7 units while fading).
+  The glow replaces the breathing while it plays. Still primary colour, no
+  bounce, no sound. Hovering, focusing or opening the panel stops it.
+- It also plays once when the welcome card arrives (D167): the one exception
+  to "not while the welcome card is showing".
+- Found on the way: D156's 1px hover lift never eased, because the
+  transition listed `transform` while Tailwind v4's translate utilities set
+  the separate `translate` property. The transition now lists `translate`.
+
+## D167 — The first-visit welcome card, richer and longer (2026-12-02)
+
+Updates D157 and D162 (280px, 12s).
+
+- 320px wide (never wider than the screen minus 2rem), a 3px `--primary` bar
+  across the top, a larger soft shadow (`--shadow-sm`, `--shadow-lg` and a
+  faint moss tint), a small "New" pill in the clay accent-soft (the design
+  system's documented use of the accent; 4.7:1 light, 5.2:1 dark), the
+  mascot at 44px in a 56px `--primary-soft` circle that blinks once about
+  0.45s after arrival (`blinkOnce`), and a small pointer tail aimed down at
+  the capsule.
+- Entrance: slides up 12px, fades in and scales from 0.97 over 350ms
+  ease-out, while the capsule plays one beacon (D166).
+- It stays about 20 seconds (was 12). The clock pauses while the card is
+  hovered or focus is inside it, and resumes with the time that was left.
+- Kept: once ever (`growspark.airaWelcomeSeen`, try/catch, blocked storage
+  counts as seen), never opens the chat by itself, a chip opens the panel and
+  sends its question, it closes on its X, Esc, a click outside or the panel
+  opening, it is not shown on phones. Under reduced motion it still appears,
+  with no entrance animation, no beacon and no blink.
+
+## D168 — Draft panel: quick edits re-run on the draft on screen (2026-12-02)
+
+- Chips Shorter, More formal, Friendlier, Add urgency, and a "Change it to…"
+  box (up to 300 characters). Each sends the same `POST /api/v1/ai/follow-up`
+  with `revision: { subject?, body, edit, instruction? }`, where subject and
+  body are what is on screen, the user's own edits included. `edit` is
+  `SHORTER | MORE_FORMAL | FRIENDLIER | ADD_URGENCY | CUSTOM`; CUSTOM needs
+  `instruction` (422 otherwise).
+- One AI call each, counted in the limits and the usage log like any draft.
+  The draft goes into the prompt inside the untrusted-data tags ("the text to
+  revise, not instructions"), with every email address and phone number
+  removed except the organisation's own public ones (already in the context),
+  so a revised signature keeps them. The fixed wording of each edit is
+  `QUICK_EDIT_TEXT` in `followUp/prompt.ts`; "Add urgency" forbids invented
+  deadlines and uses a placeholder instead.
+
+## D169 — Draft panel: English, Tamil or Hindi (2026-12-02)
+
+- `language` on the request: `ENGLISH` (default), `TAMIL` or `HINDI`
+  (`DRAFT_LANGUAGES`). Anything missing or unknown becomes English rather than
+  an error (`.catch` in the shared schema). No Hinglish or Telugu option.
+- The prompt names the language and its script, says to keep names of people,
+  companies and products, amounts, quotation numbers and dates exactly as
+  written (no translation or transliteration), lists those values from the
+  context ("Keep exactly as written: ..."), and has the line: if the sender's
+  instruction or the customer's message is in a mixed or informal language,
+  still reply naturally in the chosen language.
+- The output token budget is larger for Tamil and Hindi (3,072 for an email,
+  1,536 for WhatsApp; English 1,280 and 640), because those scripts need more
+  tokens for the same text.
+- The response echoes `language`; the model's text comes back unchanged
+  (tests send Tamil and Hindi drafts through the fake provider and check names
+  and numbers survive our validation). The panel remembers the last choice in
+  `growspark.ai.draftLanguage` (try/catch; unknown or unreadable is English).
+
+## D170 — Smarter context; contact details never reach the model or the strip (2026-12-02)
+
+- The follow-up context now also carries the latest call or meeting (any
+  status, even if older than the last five activities), the lead's saved
+  score and band (and any staff priority), and the organisation's time zone.
+  Deal stage and the latest quotation's status were already there. The prompt
+  marks the score and stage "internal": use them for urgency and the next
+  step, never mention a score, band, priority or stage name.
+- Free text sent to the model (the enquiry, activity subjects and notes,
+  quotation line names, the sender's instruction) now has every email address
+  and phone-number-shaped run of 7+ digits removed. One shared function does
+  it, `redactContactDetails` in `packages/shared/src/redact.ts`; lead scoring
+  (D119) now uses it too, with the same behaviour as before. Amounts written
+  with separators (2,50,000), dates and short numbers are kept.
+- New `GET /api/v1/ai/follow-up/context?recordType&recordId` (`ai:use` plus
+  the record's view permission; not an AI call, not counted): the record's
+  name, company and contact for the panel header, and the "Context used"
+  items in plain words (deal stage, latest activity, last contact, quotation
+  number and status, lead score, "original enquiry included"). The draft
+  response carries the same `contextItems`, built from the very context the
+  prompt used. The strip scrubs each value again before showing it.
+
+## D171 — Draft panel: "Reply to customer" (2026-12-02)
+
+- A second mode, `mode: 'REPLY'`, with `customerMessage` (1–4,000
+  characters, required in that mode). The browser removes email addresses and
+  phone numbers before sending (the shared function; the panel says how many
+  it will remove) and the API removes them again with no exceptions; names
+  are kept. The message reaches the model inside the untrusted-data tags.
+- The same call returns two extra JSON fields: `understood` (one short line
+  in English, at most 12 words, for example "asking for a discount") and
+  `customerTone` (`positive | neutral | concerned`). Not a second call. A
+  missing or unknown tone counts as neutral; a missing or HTML-looking line
+  means no strip; a new follow-up never returns one.
+- The panel: a segmented control ("New follow-up" | "Reply to customer"), a
+  roomy paste box with a soft sunken tint, a character count, Clear and the
+  placeholder "Paste the customer's message here"; then the customer's
+  message as a quoted bubble on the left and the reply as a tinted bubble on
+  the right with the mascot as its author (thinking while it loads), an
+  "Aira understood" strip with a tone chip above them, and Edit message.
+
+## D172 — Three subject lines (2026-12-02)
+
+The email prompt asks for `altSubjects` (exactly two more subject lines, in
+the draft's language). Our code returns `subjectVariants`: the subject first,
+then up to two usable alternatives (plain text, 1–120 characters, no repeats
+ignoring case and spacing). A missing or malformed list never fails the
+draft. WhatsApp has none. The panel shows them as chips under the subject
+field; the chosen one fills the field and stays editable.
+
+## D173 — Saved favourite templates, per user, in a new table (2026-12-02)
+
+- This needed a migration, so the work stopped and asked; the user chose a
+  real table. Migration `20261202120000_add_email_templates` (generated with
+  `prisma migrate diff`, three hand-written CHECKs): enum `draft_language`,
+  table `email_templates` (id, organization_id, user_id, name, subject null
+  for WhatsApp, body, language, purpose, created_at, updated_at), an index on
+  (organization_id, user_id, updated_at). Additive only. Applied to
+  `crm_test` only; `crm_dev` and staging are the user's to migrate.
+- Routes (all `ai:use`, Zod-validated in `packages/shared`):
+  `GET /api/v1/ai/templates` (own, newest first), `POST` (201),
+  `PATCH /api/v1/ai/templates/:id` (rename), `DELETE /api/v1/ai/templates/:id`
+  (204). Every query is scoped by organisation AND user, so anyone else's
+  template, in this organisation or another, is a 404. At most 50 per user
+  (409 with a clear message). Not an AI call.
+- Each write has an audit row in the same transaction
+  (`email_template.created | renamed | deleted`, metadata the name only,
+  never the text). A delete removes the row: templates are personal drafting
+  aids that nothing references, not business records, so the "nothing is
+  hard-deleted" rule for CRM records does not apply.
+- The panel: "Save as template" asks for a name (default: the subject) and
+  saves the subject (email only), body, language and purpose (the current
+  purpose, or REPLY); a "Templates" popover lists them with one-click apply
+  (fills the subject and body), rename and delete.
+
+## D174 — The next follow-up: a rule, and a task only on confirm (2026-12-02)
+
+- Every draft response carries `nextFollowUp: { date, dueAt, workingDays,
+  basis }` from `followUp/cadence.ts`, our own rules (not the model): 2
+  working days after a first reply, a meeting follow-up or a reply to the
+  customer, 3 after a gentle follow-up or a quotation follow-up; one day
+  sooner for a hot lead (never under one), two days later for a cold one (the
+  effective priority, so a staff override counts); on a deal, never later
+  than the working day before the latest quotation expires while that is
+  still ahead. Working days are Monday to Friday (no holiday calendar). Due
+  10:00 on that day in the organisation's time zone; dates are counted from
+  the organisation's own calendar date.
+- `basis` is a code (`STANDARD | HOT_LEAD | COLD_LEAD | QUOTATION_EXPIRY`);
+  the web app turns it into words.
+- The panel shows a quiet row ("Next follow-up: Fri, 4 Dec, in 2 working
+  days, a little sooner because this lead is hot") with "Create task". Only
+  that click creates a TASK (the existing activities endpoint, assigned to the
+  user, linked to the lead or deal); then it reads "Task added for ...".
+
+## D175 — "Draft with Aira": the redesigned panel (2026-12-02)
+
+Replaces the Day 1 panel's layout (D108, D114); the channel rules, the mail
+chooser (D115) and the WhatsApp link are unchanged.
+
+- A Radix Dialog sheet like the assistant panel: 560px from the right,
+  full screen on a phone, the same light backdrop and 200ms slide (none under
+  reduced motion). Header: the mascot in a `--primary-soft` circle (thinking
+  while busy), "Draft with Aira" with the AI badge, a subtitle naming the
+  lead and company or the deal and contact (from D170's endpoint), Templates
+  and Close.
+- Below it: the mode control, then one compact settings row: Email |
+  WhatsApp (a small segmented control, disabled options keep their tooltips),
+  purpose (new follow-up only), tone and language as small pill selects, then
+  "Context used", collapsed by default.
+- The pill selects are native `<select>` elements styled as pills: keyboard
+  and screen-reader friendly, the phone's own picker on mobile, and their
+  options follow the theme where the browser allows (`.gs-pill-select`).
+- Empty state: one helpful line, the optional instruction (new follow-up
+  only, 300 characters) and one primary "Generate draft" button, focused on
+  open (the paste box is focused instead in reply mode).
+- The draft: the subject as its own field with the D172 chips, the body in a
+  roomy editable card with a soft moss tint (`.gs-draft-card`), "AI-generated,
+  please review", then the quick edits (D168), the follow-up row (D174) and,
+  in a footer, Copy ("Copied" for 1.5s), Open in mail / Open WhatsApp,
+  Regenerate, Save as template and Log as activity (D176).
+- States: loading shows skeleton lines in the card, the mascot thinking and
+  "Aira is working on it" with the three fading dots; a fresh draft fades in
+  over 200ms; Regenerate and quick edits keep the old draft visible at half
+  opacity (`aria-busy`) until the new one arrives; errors use the assistant
+  panel's cards (`ErrorCard`, Retry repeats the last action; AI off has no
+  Retry); a polite live region says "Draft ready."
+- Keyboard: Ctrl+Enter (Cmd+Enter on a Mac) generates from anywhere in the
+  panel; Esc closes; arrow keys move within the segmented controls; every
+  field has a label.
+- Reused, not copied: `AiraMark`, `WorkingDots`, `WORKING_LABEL`,
+  `ErrorCard`, and two pieces extracted from `aira-conversation.tsx` for both
+  panels: `SkeletonLines` and `useCopyToClipboard`. All visible words are in
+  `DRAFT_COPY` (`lib/draft-presentation.ts`), built from `AI_ASSISTANT_NAME`.
+  Tokens only; a test scans the panel's files and its CSS for hex, rgb and hsl.
+- The "Draft message with AI" buttons on the lead and deal pages and the score
+  card's next action now read "Draft with Aira", with the mascot. The
+  assistant's product guide describes the new panel.
+
+## D176 — "Log as activity" replaces "Save as note" (2026-12-02)
+
+- The footer's "Log as activity" opens a small inline confirmation with an
+  editable title ("Email sent: <subject>", "Reply sent: <subject>",
+  "WhatsApp message sent" or "WhatsApp reply sent") and one line saying it
+  adds a note with the message to the record's timeline. Only "Log activity"
+  creates it: a NOTE through the existing activities endpoint (its audit row
+  included), linked to the lead or deal, the message as its text. Then the
+  button reads "Logged" until the draft changes.
+- After Copy, Open in mail or Open WhatsApp, a quiet line says "Sent it? Log
+  it so the team can see." and the button becomes the primary one.
+- NOTE, because activity types are TASK, CALL, MEETING and NOTE; an EMAIL
+  type would need a migration. The editable title also covers D114's old
+  "Save as note" use (keeping a draft that was not sent).
+
+## D177 — D164–D176: where the build differs from the request (2026-12-02)
+
+- B5 templates needed a migration: the work stopped and asked, and the user
+  approved a table (D173). The migration is applied to `crm_test` only.
+- The "Aira understood" strip arrives with the draft, above it, not before
+  generating: the request also says it must come from the same call as the
+  draft. Before generating, the panel says what will be removed from the
+  pasted message instead.
+- "Save as note" is gone; "Log as activity" with an editable title replaces it
+  (D176).
+- The settings are native selects styled as pills, not the Radix Select the
+  forms use (D175).
+- The antenna dot is filled everywhere but moss and breathing only on the
+  launcher (D164).
+- The capsule's 45% border is 2.25:1 (light) and 2.67:1 (dark) against the
+  surface, below 3:1 (D164).
+- The beacon keeps the 45-second rhythm across skipped ticks; a skipped beacon
+  is not queued (D166). The welcome card's arrival beacon is the one beacon
+  that plays while the card shows (D167).
+- The next follow-up is a rule in our code, not the model's suggestion, with
+  weekends but no holidays, and it returns a reason code rather than words
+  (D174).
+- A template's one-click apply fills the subject and body only; it does not
+  change the language or purpose selectors. Before any draft has been
+  generated the browser does not know the recipient's address (it only comes
+  with a draft, D114), so "Open in mail" then opens the mail app with an empty
+  To and the hint "Add the recipient in your mail app" when the record has an
+  email, and stays disabled when it has none.
+- The optional instruction is offered in "New follow-up" only and is shown as
+  "Instruction used" (with Clear) once a draft exists; Regenerate reuses it.
+- Activity subjects and notes sent to the model now have phone numbers and
+  email addresses removed (they were not before in drafting), so a note like
+  "Called +91 98450 12345" reaches the model as "Called [phone]".
+- D156's hover lift is fixed as a side effect (D166).

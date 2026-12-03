@@ -32,11 +32,22 @@ describe('POST /ai/follow-up: happy paths', () => {
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual({
       channel: 'EMAIL',
+      mode: 'NEW',
+      language: 'ENGLISH',
       subject: 'Re: your enquiry',
+      subjectVariants: ['Re: your enquiry'],
       body: 'Hello Meera, thanks.',
       to: 'meera@prospect.example',
       toPhone: '919876543210',
+      understood: null,
       contextUsed: ['Original submission'],
+      contextItems: [
+        { key: 'enquiry', label: 'Original enquiry', value: 'Included, without contact details' },
+        { key: 'latestActivity', label: 'Latest activity', value: 'None logged yet' },
+        { key: 'lastContact', label: 'Last contact', value: 'No call or meeting logged yet' },
+        { key: 'leadScore', label: 'Lead score', value: 'Not scored yet' },
+      ],
+      nextFollowUp: expect.objectContaining({ workingDays: 2, basis: 'STANDARD' }),
       model: FAKE_MODEL,
     });
     expect(fakeAiProvider.calls).toHaveLength(1);

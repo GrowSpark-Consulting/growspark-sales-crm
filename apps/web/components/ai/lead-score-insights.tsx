@@ -5,6 +5,7 @@ import Link from "next/link";
 import { CalendarPlus, Lightbulb, MessageSquare, Phone, TrendingUp } from "lucide-react";
 import type { ActivityType, LeadResponse, LeadScoreBoost } from "@growspark/shared";
 import { recommendedNextAction, type NextActionKind } from "@/lib/lead-score-presentation";
+import { DRAFT_COPY } from "@/lib/draft-presentation";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ActivityComposer } from "@/components/activities/activity-composer";
@@ -54,7 +55,7 @@ export function LeadScoreInsights({ lead }: { lead: LeadResponse }) {
                 trigger={(open) => (
                   <Button type="button" size="sm" variant={buttonVariant("MESSAGE")} onClick={open}>
                     <MessageSquare className="size-(--icon-md)" aria-hidden="true" />
-                    Draft message with AI
+                    {DRAFT_COPY.button}
                   </Button>
                 )}
               />

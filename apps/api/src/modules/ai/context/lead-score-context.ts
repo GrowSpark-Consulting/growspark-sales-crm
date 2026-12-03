@@ -1,4 +1,4 @@
-import { PERMISSIONS, hasPermission, type LeadStatus } from '@growspark/shared';
+import { PERMISSIONS, escapeRegExp, hasPermission, redactContactDetails, type LeadStatus } from '@growspark/shared';
 import { prisma } from '../../../db/prisma.js';
 import { ApiError } from '../../../middleware/error-handler.js';
 import { scoped } from '../../../lib/scoped.js';
@@ -56,15 +56,6 @@ export interface LeadScoreInput {
   ai: LeadScoreAiContext;
 }
 
-const EMAIL_PATTERN = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
-/** Anything that looks like a phone number: 7+ digits, allowing spaces, dots, dashes, brackets and a leading +. */
-const PHONE_PATTERN = /\+?\d[\d\s().-]{5,}\d/g;
-const DATE_PATTERN = /^(\d{4}[-.]\d{1,2}[-.]\d{1,2}|\d{1,2}[-.]\d{1,2}[-.]\d{2,4})$/;
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 /** Matches `text` case-insensitively, only where it is not part of a longer word (Unicode-aware). */
 function wholeWord(text: string): RegExp {
   return new RegExp(String.raw`(?<![\p{L}\p{N}])` + escapeRegExp(text) + String.raw`(?![\p{L}\p{N}])`, 'giu');
@@ -84,19 +75,8 @@ export function redactPersonalDetails(
     locations?: string[];
   },
 ): string {
-  let result = text.replace(EMAIL_PATTERN, '[email]');
-  if (person.email) result = result.replace(new RegExp(escapeRegExp(person.email), 'gi'), '[email]');
-  result = result.replace(PHONE_PATTERN, (match) =>
-    // Dates such as 2026-12-01 or 01.12.2026 are timeline signals, not phone numbers.
-    DATE_PATTERN.test(match.trim()) || match.replace(/\D/g, '').length < 7 ? match : '[phone]',
-  );
-  if (person.phone) {
-    const digits = person.phone.replace(/\D/g, '');
-    // The national part of the number on its own, e.g. 9876543210 out of +919876543210.
-    for (const candidate of [digits, digits.slice(-10)]) {
-      if (candidate.length >= 7) result = result.replace(new RegExp(escapeRegExp(candidate), 'g'), '[phone]');
-    }
-  }
+  // Emails and phone numbers (dates are kept): the one shared rule, packages/shared redact.ts (D170).
+  let result = redactContactDetails(text, { email: person.email, phone: person.phone }).text;
   for (const place of person.locations ?? []) {
     const phrase = place.trim();
     if (phrase.length < 2) continue;

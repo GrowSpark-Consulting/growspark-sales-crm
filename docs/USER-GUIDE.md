@@ -551,7 +551,34 @@ Menu → **Settings**. Staff see only **My profile**. Admins also see an
   lead?"). On a lead or deal page, "Tell me about this lead" summarises that
   record. Aira is read-only: it never changes your data, and it shows only
   what your role may see, with links to the records. Answers are
-  AI-generated, so check anything important.
+  AI-generated, so check anything important. Every so often the floating
+  button shows a soft ripple, so you can find it; it never does this while
+  you are using it.
+- **Draft with Aira** (lead and deal pages, when AI is on). Click **Draft
+  with Aira** to open a side panel (full screen on a phone):
+  - **New follow-up** writes a first draft from the record's details. Pick
+    **Email** or **WhatsApp**, a purpose, a tone and a language (English,
+    Tamil or Hindi; your last language is remembered). Optionally add an
+    instruction, then **Generate draft** (or press **Ctrl+Enter**).
+  - **Reply to customer**: paste the customer's message, then **Generate
+    draft**. Email addresses and phone numbers in it are removed before AI
+    reads it (the panel tells you how many). The reply shows next to their
+    message, with a line saying what Aira understood (for example "asking for
+    a discount") and how they sound (positive, neutral or concerned).
+  - **Context used** shows what the draft was based on: the latest activity,
+    the last call or meeting, the deal stage, the quotation status and the
+    lead score. Contact details are never shown there or sent to AI.
+  - Pick one of the **three subject lines**, edit anything directly, or use a
+    quick edit: **Shorter**, **More formal**, **Friendlier**, **Add
+    urgency**, or type your own change in **Change it to…**.
+  - **Copy**, **Open in mail** or **Open WhatsApp** to send it from your own
+    app; the CRM never sends anything. Then **Log as activity** adds it to
+    the timeline (you confirm the title first).
+  - **Save as template** keeps a draft you like; **Templates** (top of the
+    panel) lists yours to reuse, rename or delete. Only you see them.
+  - Under the draft, Aira suggests the **next follow-up** date (for example
+    in 2 working days). Click **Create task** if you want the reminder; nothing
+    is created otherwise.
 - **Not in this version** (agreed or reported, not forgotten):
   - no "forgot password" email; an Admin resets passwords
   - no emails of any kind (notifications are in-app only)
