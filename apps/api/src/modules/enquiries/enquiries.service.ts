@@ -5,6 +5,7 @@ import { scoped } from '../../lib/scoped.js';
 import { writeAudit } from '../../lib/audit.js';
 import { toSkipTake, buildPaginationMeta } from '../../lib/pagination.js';
 import { buildOrderBy } from '../../lib/list-query.js';
+import { resolveDateRangeFilter } from '../../lib/date-range-filter.js';
 import type { RequestContext } from '../../lib/context.js';
 import type { WebsiteSubmission, Prisma } from '../../generated/prisma/client.js';
 
@@ -30,19 +31,14 @@ export interface ListEnquiriesResult {
 }
 
 export async function listEnquiries(ctx: RequestContext, query: ListEnquiriesQuery): Promise<ListEnquiriesResult> {
+  // D196: a picked day is that whole day in the organisation's time zone, both ends inclusive.
+  const receivedAt = await resolveDateRangeFilter(ctx, query.receivedFrom, query.receivedTo);
   const where: Prisma.WebsiteSubmissionWhereInput = {
     ...scoped(ctx),
     archivedAt: query.archived ? { not: null } : null,
     ...(query.status ? { status: query.status } : {}),
     ...(query.formType ? { formType: query.formType } : {}),
-    ...(query.receivedFrom || query.receivedTo
-      ? {
-          receivedAt: {
-            ...(query.receivedFrom ? { gte: new Date(query.receivedFrom) } : {}),
-            ...(query.receivedTo ? { lte: new Date(query.receivedTo) } : {}),
-          },
-        }
-      : {}),
+    ...(receivedAt ? { receivedAt } : {}),
   };
 
   const orderBy = buildOrderBy(query.sort, { field: 'receivedAt', direction: 'desc' });

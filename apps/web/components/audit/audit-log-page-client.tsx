@@ -1,22 +1,28 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ROLES, type AuditEventResponse } from "@growspark/shared";
+import { AUDIT_SEARCH_MAX_LENGTH, ROLES, type AuditEventResponse } from "@growspark/shared";
 import { useMe } from "@/hooks/use-me";
 import { useAuditEventsList } from "@/hooks/use-audit-events";
 import { useUserOptions } from "@/hooks/use-user-options";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { Input } from "@/components/ui/input";
+import { SearchInput } from "@/components/ui/search-input";
+import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AiUsageCard } from "@/components/ai/ai-usage-card";
 import { useListUrlState } from "@/hooks/use-list-url-state";
 import { formatDate, formatTime } from "@/lib/format";
-import { auditActionLabel, auditEntityHref, shortId } from "@/lib/audit-presentation";
+import { auditActionLabel, auditEntityHref, auditRecordLabel, shortId } from "@/lib/audit-presentation";
 
 const ANY = "ANY";
+
+/** How long typing must pause before the search runs and lands in the URL (D193). */
+export const AUDIT_SEARCH_DEBOUNCE_MS = 300;
 
 /** The tab in the address (?tab=ai-usage), so it can be linked (D188). Anything else is Activity. */
 export const AUDIT_TABS = { activity: "activity", aiUsage: "ai-usage" } as const;
@@ -69,23 +75,50 @@ export function AuditLogPageClient() {
   );
 }
 
-/** The audit events list with its filters; mounted only on the Activity tab, so its query runs only there. */
+/**
+ * The audit events list with its filters; mounted only on the Activity tab,
+ * so its query runs only there. One search box (D193) replaces the old
+ * action and entity type boxes: the typed text goes to the URL as ?q= after
+ * a short pause (Enter or the clear button apply it at once), and the API
+ * matches it against everything the table shows.
+ */
 function AuditActivityList() {
   const { searchParams, page, pageSize, setParams } = useListUrlState();
-  const action = searchParams.get("action") ?? "";
-  const entityType = searchParams.get("entityType") ?? "";
+  const q = searchParams.get("q") ?? "";
   const actorId = searchParams.get("actorId") ?? undefined;
   const from = searchParams.get("from") ?? "";
   const to = searchParams.get("to") ?? "";
 
+  // The box shows what is typed; the URL holds the settled search.
+  const [typed, setTyped] = useState(q);
+  const debounced = useDebouncedValue(typed, AUDIT_SEARCH_DEBOUNCE_MS);
+  // The URL changed from outside the box (back/forward, Clear search, a shared link): show it.
+  // When the URL is only catching up with what was typed, leave the box alone.
+  const [seenQ, setSeenQ] = useState(q);
+  if (q !== seenQ) {
+    setSeenQ(q);
+    if (q !== debounced.trim()) setTyped(q);
+  }
+  useEffect(() => {
+    const next = debounced.trim();
+    if (next !== q) setParams({ q: next || undefined });
+    // Only a settled change of the typed text writes the URL; q and setParams are read as they are then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debounced]);
+
+  function clearSearch() {
+    setTyped("");
+    setParams({ q: undefined });
+  }
+
   const listQuery = useAuditEventsList({
     page,
     pageSize,
-    action: action || undefined,
-    entityType: entityType || undefined,
+    q: q || undefined,
     actorId,
-    from: from ? new Date(from).toISOString() : undefined,
-    to: to ? new Date(to).toISOString() : undefined,
+    // D196: the picked days go as they are; the API reads each as the whole day in the organisation's time zone.
+    from: from || undefined,
+    to: to || undefined,
   });
   const { data: userOptions } = useUserOptions();
   const actors = userOptions?.data ?? [];
@@ -116,7 +149,7 @@ function AuditActivityList() {
       header: "Record",
       render: (event) => {
         const href = auditEntityHref(event.entityType, event.entityId);
-        const label = `${event.entityType} ${shortId(event.entityId)}`;
+        const label = auditRecordLabel(event.entityType, event.entityId);
         return href ? (
           <Link href={href} className="text-primary hover:underline">
             {label}
@@ -142,6 +175,9 @@ function AuditActivityList() {
     },
   ];
 
+  const total = listQuery.data?.meta.total ?? 0;
+  const searching = q.length > 0;
+
   return (
     <div className="space-y-4">
       <DataTable
@@ -153,25 +189,31 @@ function AuditActivityList() {
         onRetry={() => listQuery.refetch()}
         page={page}
         pageSize={pageSize}
-        total={listQuery.data?.meta.total ?? 0}
+        total={total}
         onPageChange={(nextPage) => setParams({ page: nextPage })}
-        emptyTitle="No audit events"
-        emptyDescription="Sensitive actions (users, deactivations, archives, lead conversions, deal outcomes, API keys, and more) are recorded here as they happen."
+        emptyTitle={searching ? `No activity matches “${q}”` : "No audit events"}
+        emptyDescription={
+          searching
+            ? "Try fewer or different words. The search looks at the action, record, person and details."
+            : "Sensitive actions (users, deactivations, archives, lead conversions, deal outcomes, API keys, and more) are recorded here as they happen."
+        }
+        emptyAction={
+          searching ? (
+            <Button variant="outline" size="sm" onClick={clearSearch}>
+              Clear search
+            </Button>
+          ) : undefined
+        }
         filterBar={
           <div className="flex flex-wrap items-center gap-2">
-            <Input
-              value={action}
-              onChange={(event) => setParams({ action: event.target.value || undefined })}
-              placeholder="Action (e.g. user.created)"
-              aria-label="Filter by action"
-              className="w-56"
-            />
-            <Input
-              value={entityType}
-              onChange={(event) => setParams({ entityType: event.target.value || undefined })}
-              placeholder="Entity type (e.g. lead)"
-              aria-label="Filter by entity type"
-              className="w-48"
+            <SearchInput
+              value={typed}
+              onValueChange={setTyped}
+              onSearch={(value) => setParams({ q: value || undefined })}
+              placeholder="Search activity: person, record, action..."
+              aria-label="Search activity"
+              maxLength={AUDIT_SEARCH_MAX_LENGTH}
+              className="w-80"
             />
             <Select
               value={actorId ?? ANY}
@@ -206,6 +248,11 @@ function AuditActivityList() {
                 className="w-36"
               />
             </div>
+            {searching && !listQuery.isLoading && !listQuery.isError && (
+              <span className="text-sm text-ink-muted" role="status" data-testid="audit-search-count">
+                {total === 1 ? "1 result" : `${total} results`}
+              </span>
+            )}
           </div>
         }
       />

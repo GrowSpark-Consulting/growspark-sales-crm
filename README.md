@@ -30,7 +30,7 @@ from the start).
 | Website intake API, API keys, Enquiries inbox | Done |
 | CSV export (Leads, Companies, Contacts, Deals) | Done |
 | Docker: one-command full stack for a reviewer | Done |
-| Audit log (Admin-only page: filter, paginate, actor/action/entity/date) | Done |
+| Audit log (Admin-only page: plain-words search, actor and date filters, paginate) | Done |
 | Quotations (line items, GST, Draft → Sent → Accepted/Rejected/Expired, duplicate, PDF download) | Done |
 | In-app notifications (bell, list, mark read; assignments, new enquiries, quotation decisions, due/overdue tasks) | Done |
 | Reports (pipeline, lead sources and conversion, sales by owner, quotations, overdue tasks; date range, All/Mine, CSV) | Done |

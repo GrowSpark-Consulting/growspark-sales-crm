@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { pageQuerySchema, paginationMetaSchema, sortQuerySchema, booleanQueryParam } from './common.js';
+import { pageQuerySchema, paginationMetaSchema, sortQuerySchema, booleanQueryParam, dateRangeBoundQueryParam } from './common.js';
 import { leadStatusSchema } from './lead-statuses.js';
 
 /**
@@ -20,8 +20,9 @@ export const listEnquiriesQuerySchema = pageQuerySchema.extend({
   status: submissionStatusSchema.optional(),
   formType: z.string().trim().min(1).optional(),
   archived: booleanQueryParam.optional(),
-  receivedFrom: z.iso.datetime().optional(),
-  receivedTo: z.iso.datetime().optional(),
+  /** A calendar day is the whole day in the organisation's time zone, both ends inclusive (D196). */
+  receivedFrom: dateRangeBoundQueryParam.optional(),
+  receivedTo: dateRangeBoundQueryParam.optional(),
 });
 export type ListEnquiriesQuery = z.infer<typeof listEnquiriesQuerySchema>;
 

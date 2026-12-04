@@ -18,6 +18,7 @@ export {
   paginationMetaSchema,
   sortQuerySchema,
   booleanQueryParam,
+  dateRangeBoundQueryParam,
   DEFAULT_PAGE_SIZE,
   MAX_PAGE_SIZE,
 } from './common.js';
@@ -46,6 +47,19 @@ export {
   auditEventsListResponseSchema,
 } from './audit.js';
 export type { ListAuditEventsQuery, AuditEventResponse } from './audit.js';
+export {
+  AUDIT_ENTITY_TYPE_LABELS,
+  AUDIT_ACTION_LABELS,
+  AUDIT_SEARCH_MAX_LENGTH,
+  AUDIT_SEARCH_MAX_WORDS,
+  AUDIT_SEARCH_STRIP_PATTERN,
+  auditEntityTypeLabel,
+  auditActionLabel,
+  normalizeAuditText,
+  auditSearchWords,
+  auditActionsMatching,
+  auditEntityTypesMatching,
+} from './audit-labels.js';
 export { normalizeEmail, normalizePhone, normalizeCompanyName } from './normalize.js';
 export { toWhatsAppNumber } from './whatsapp.js';
 export { EMAIL_PLACEHOLDER, PHONE_PLACEHOLDER, escapeRegExp, redactContactDetails } from './redact.js';

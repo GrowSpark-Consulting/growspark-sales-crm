@@ -1,10 +1,11 @@
-/** "user.role_changed" -> "User role changed" — purely cosmetic, the raw action is still shown in the filter. */
-export function auditActionLabel(action: string): string {
-  const [entity, ...rest] = action.split(".");
-  const verb = rest.join(" ").replace(/_/g, " ");
-  if (!entity) return action;
-  return `${entity.charAt(0).toUpperCase()}${entity.slice(1)} ${verb}`.trim();
-}
+import { auditActionLabel, auditEntityTypeLabel } from "@growspark/shared";
+
+/**
+ * The audit table's labels come from @growspark/shared (D193), the same
+ * source the API's audit search matches against, so a search can never
+ * disagree with what the table shows. Re-exported here for the table.
+ */
+export { auditActionLabel, auditEntityTypeLabel };
 
 /** Only entity types with a real detail page get a link; everything else just shows its type and a short id. */
 const ENTITY_DETAIL_PATH: Record<string, string> = {
@@ -24,4 +25,9 @@ export function auditEntityHref(entityType: string, entityId: string | null): st
 export function shortId(id: string | null): string {
   if (!id) return "—";
   return id.length > 8 ? `${id.slice(0, 8)}…` : id;
+}
+
+/** The Record column: "Lead 01a1f761…", "API key 01a22b52…". */
+export function auditRecordLabel(entityType: string, entityId: string | null): string {
+  return `${auditEntityTypeLabel(entityType)} ${shortId(entityId)}`;
 }

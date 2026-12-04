@@ -234,7 +234,8 @@ silently fixed — there was no frontend page for the audit log
 (`GET /audit-events` was built, tested, and Admin-only, but unreachable
 from the UI). **The user asked for it to be built immediately, same
 session (D81)**: `/settings/audit-log`, Admin-only, filters for actor/
-action/entity type/date range, and a server-side metadata **allowlist**
+action/entity type/date range (the action and entity type boxes became one
+plain-words search box in D193), and a server-side metadata **allowlist**
 (`sanitizeAuditMetadata`, `apps/api/src/lib/audit-metadata.ts`) so the
 free-form `metadata` JSON column can never leak something sensitive into
 this screen even if a future `writeAudit()` call site adds an unsafe
@@ -612,7 +613,11 @@ apps/web/              Next.js 16 App Router app (port 3000) — package 1.5,
                         later), user menu with Light/Dark/System
                         (DropdownMenuRadioGroup) + logout; (4.4, D56) gained
                         Today and My Tasks nav items between Home and Leads,
-                        and both routes' titles in PAGE_TITLES
+                        and both routes' titles in PAGE_TITLES; (D194) from
+                        md up the shell is one viewport tall, the sidebar
+                        scrolls inside itself (.gs-sidebar-scroll) and
+                        <main> is the scroll container (scrolled to top on
+                        each route change); below md unchanged
     login-form.tsx          React Hook Form + loginSchema (shared), inline
                         field errors, generic failure banner
     ui/                    shadcn: button, input, label, form, table,
@@ -2107,6 +2112,10 @@ skipping D3/D5, presumably reserved in the user's own roadmap).
 - D190 — Task card and thumbs state stored on the conversation turn (survive close/reopen, page changes; New chat clears); created card never offers Create task again; double-click guard; client-side duplicate check (same title, due moment, record, by this person, last 10 min) asks "A task like this already exists, create another?"
 - D191 — Task card date/time: container query, stacked below 20rem, 9rem time column above
 - D192 — Differences from the request (card loading/failure states, Staff redirect, client-side duplicate check, generic titles replaced, title shown on created card, guide test instead of snapshot change)
+- D193 — Audit log: one "Search activity" box (`?q=`, 300 ms debounce, result count, "No activity matches" + Clear search) replaces the action/entity boxes; server search, all words must match, over action code + label, type + names, actor name/id ("System"), record id, allowlisted details; separators/case/plural "s"/leading "the" ignored; one parameterised raw query, no LIKE, no migration; labels in `packages/shared/src/audit-labels.ts` shared by table and search
+- D194 — App shell from md up: one viewport tall, sidebar scrolls inside itself (thin themed scrollbar), top bar fixed, `<main>` scrolls and returns to top on route change; below md unchanged
+- D195 — Differences from the request (Record column is type + id, not a name; all punctuation separates words; plural rule; details keys searchable; actor id searchable; old action/entityType API params kept; md breakpoint; no sidebar bottom section exists)
+- D196 — Date-range filters (Audit log, Leads Created, Form submissions Received): pages send the picked `YYYY-MM-DD`; the API reads it as the whole day in the organisation's time zone from its settings (from 00:00:00.000, to 23:59:59.999, inclusive) via `resolveDateRangeFilter` / `rangeStartInstant` / `rangeEndInstant`; exact ISO instants still accepted; was UTC midnight. Tasks (browser zone, inclusive), Reports/Home (server rule already; "Last 30 days" preset uses the UTC date, a different bug), Deals (no filter), Quotations (date column) checked and not changed
 
 ## 10. Gotchas and lessons learned
 
@@ -4603,5 +4612,123 @@ log just records that a session happened and what it covered.
 - **Still the user's**: the browser check (Audit log tabs, task card in both
   themes and at phone width, close and reopen after Create task), review,
   commit.
+- Nothing committed or pushed; nothing run against staging; no `.env` read
+  or edited; no dependency added; no migration.
+
+### 2026-12-03 (polish) — fixed sidebar and audit log search (D193–D195)
+
+- **Sidebar (D194)**: from md up the shell is `h-svh` with
+  `overflow-hidden`; the sidebar scrolls inside itself with a thin
+  scrollbar in its own colours (`.gs-sidebar-scroll` in `globals.css`); the
+  top bar sits outside the scrolling `<main>`; a route change scrolls
+  `<main>` to the top; query-string changes keep the position. Below md
+  nothing changed. Overlays (Aira launcher, welcome card, panels, dialogs,
+  search dropdown) are viewport-fixed and needed no change.
+- **Audit log search (D193)**: one "Search activity: person, record,
+  action..." box (`?q=`, 300 ms debounce, Enter and (x) apply at once, max
+  100 characters) replaces the action and entity type boxes; actor and
+  date filters, tabs and pagination unchanged; "N results" while
+  searching; "No activity matches “…”" with **Clear search**. Server:
+  `listAuditEventsQuerySchema.q`; `audit.service.ts` `searchAuditEvents`,
+  one parameterised `$queryRaw` (AND over words; action code and label,
+  entity type and names, actor name or "System" and id, record id,
+  allowlisted metadata keys and values; normalised in SQL and TS by the
+  same rule; no LIKE), then the page's rows through Prisma and the same
+  metadata allowlist. Without `q` the old query runs unchanged.
+- **Labels**: new `packages/shared/src/audit-labels.ts`
+  (`AUDIT_ACTION_LABELS` for all 67 action codes,
+  `AUDIT_ENTITY_TYPE_LABELS`, `auditActionLabel`, `auditEntityTypeLabel`,
+  normalisation and word helpers). The table's Action and Record columns
+  now use it ("API key created", "Lead 01a1f761…"); the web's ad hoc
+  label function is gone. `ALLOWED_METADATA_KEYS` exported.
+- **Docs**: USER-GUIDE §13, README feature row, the assistant's product
+  guide (Audit Log entry), decisions D193–D195.
+- **Files**: shared `audit-labels.ts` (new), `audit.ts`, `index.ts`; API
+  `modules/audit/audit.service.ts`, `lib/audit-metadata.ts`,
+  `modules/ai/assistant/product-guide.ts`; web `components/app-shell.tsx`,
+  `app/globals.css`, `components/audit/audit-log-page-client.tsx`,
+  `hooks/use-audit-events.ts`, `lib/audit-presentation.ts`.
+- **Tests**: API `tests/audit/search.test.ts` (new, 21: the five "api
+  keys" spellings plus "the API keys", "lead scored"/"scored"/
+  "Lead_Scored"/"scored lead", "Demo Admin" and reversed, "System",
+  details values and keys, words across fields, friendly type name, record
+  id prefix and pasted "Lead 01a1f761…", no match, hidden metadata key not
+  searchable, wildcards, organisation isolation, actor/date/paging
+  combined, blank and too-long term, Staff 403, word splitting, every
+  action code has a label). Web `tests/components/app-shell.test.tsx` (new,
+  5: shell/sidebar/main classes, top bar outside main, mobile unchanged,
+  scroll to top on route change only), `audit-log-page-client.test.tsx`
+  (old action-filter test replaced; +9: one box and old boxes gone,
+  debounce, other filters kept, Enter, `?q=` fills box and is sent, count,
+  no-match state and Clear search, (x) clear, plain empty state).
+- **Verification**: `pnpm typecheck` clean; `pnpm lint` 0 errors (the same
+  3 old warnings in contact-form-dialog, deal-form, lead-form);
+  **apps/api 1125/1125 (124 files)**, up from 1104; **apps/web 600/600 (52
+  files)**, up from 587. Both passed on the first full run (outputs in the
+  session scratchpad, `api-tests.log`, `web-tests.log`).
+- **Not done / noted**: the To date filter sends the chosen day's UTC
+  midnight, so events on that day itself are excluded (existed before, not
+  changed here). Browser check in both themes is the user's.
+- Nothing committed or pushed; nothing run against staging; no `.env` read
+  or edited; no dependency added; no migration.
+
+### 2026-12-03 (polish, later) — date-range filters read the organisation's day (D196)
+
+- **Bug fixed**: Audit log From/To, Leads Created from/to and Form
+  submissions Received from/to turned the picked `yyyy-mm-dd` into UTC
+  midnight in the browser, so "To 3 Dec" ended at 05:30 IST on 3 Dec and
+  "From 3 Dec" started at 05:30 IST. This resolves the To-date note in the
+  previous entry.
+- **Now**: the pages send the day as picked. The API reads a calendar date
+  as that whole day in the organisation's time zone from its settings
+  (`organizations.timezone`): from 00:00:00.000 to 23:59:59.999 local
+  time, both ends inclusive, converted to UTC. New
+  `apps/api/src/lib/date-range-filter.ts` (`resolveDateRangeFilter`,
+  `organizationTimeZone`); `rangeStartInstant`, `rangeEndInstant` and
+  `isCalendarDate` in `lib/org-time.ts`, built on `orgDateBounds`
+  (daylight-saving safe). Shared `dateRangeBoundQueryParam` (calendar date
+  or exact ISO instant with Z) used by audit `from`/`to`, leads
+  `createdFrom`/`createdTo` and enquiries `receivedFrom`/`receivedTo`.
+  Exact instants still work as before (the assistant's lead tools send
+  them). The Leads list, CSV export and summary strip share
+  `buildLeadsWhere`; the audit list and its search share the same bounds.
+- **Checked, not changed** (D196): Tasks (inclusive, but in the browser's
+  time zone; same result while browser and organisation zones match);
+  Reports and Home custom range (already this rule on the server, D92);
+  their "Last 30 days" preset uses the UTC date, so between 00:00 and
+  05:30 IST it ends a day early (a different bug, left for a decision);
+  Deals (no date filter); Quotations (date column, no time zone). Form
+  submissions was not on the list to check but had the identical bug, so
+  it is fixed.
+- **Files**: shared `common.ts`, `index.ts`, `audit.ts`, `leads.ts`,
+  `enquiries.ts`; API `lib/org-time.ts`, `lib/date-range-filter.ts` (new),
+  `modules/audit/audit.service.ts`, `modules/leads/leads.service.ts`,
+  `modules/enquiries/enquiries.service.ts`; web
+  `components/audit/audit-log-page-client.tsx`,
+  `components/leads/leads-page-client.tsx`,
+  `components/enquiries/enquiries-page-client.tsx`,
+  `hooks/use-audit-events.ts`; decisions D196.
+- **Tests**: API `tests/lib/date-range-filter.test.ts` (new, 20: for each
+  of Audit log, Leads and Form submissions, "To" includes 00:05 and 23:55
+  and the first and last millisecond of the day and excludes 00:00 and
+  00:05 the next day; "From" includes 00:00, 00:05 and 23:55 and excludes
+  23:55 the day before; the same day as From and To; the time zone comes
+  from the organisation (switched to America/New_York, the day moves);
+  exact instants unchanged; 422 for 2026-02-30 and "yesterday"; plus the
+  audit search and the Leads CSV export and summary strip),
+  `tests/lib/org-time.test.ts` (+5: Kolkata and New York bounds, 23- and
+  25-hour daylight-saving days, month and year ends, instants, calendar
+  date detection). Web `audit-log-page-client.test.tsx` (+1),
+  `lead-score.test.tsx` (+1: list, summary and CSV link carry the picked
+  days), `enquiries-page-client.test.tsx` (new, 1).
+- **Verification**: `pnpm typecheck` clean; `pnpm lint` 0 errors (the same
+  3 old warnings in contact-form-dialog, deal-form, lead-form);
+  **apps/api 1150/1150 (125 files)**, up from 1125; **apps/web 603/603 (53
+  files)**, up from 600. Both full suites passed on the first run (outputs
+  in the session scratchpad: `d196-api-full-run1.log`,
+  `d196-web-full-run1.log`). During development the new Leads cases failed
+  once because seeded leads lacked an email (`leads_has_email_or_phone`
+  check constraint); the test data was fixed, not the code. That failing
+  run's output was saved on a rerun (`date-range-leads-failure-run1.log`).
 - Nothing committed or pushed; nothing run against staging; no `.env` read
   or edited; no dependency added; no migration.

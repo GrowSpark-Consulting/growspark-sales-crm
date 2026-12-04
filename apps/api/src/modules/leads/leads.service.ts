@@ -36,6 +36,7 @@ import { CSV_EXPORT_ROW_LIMIT, type CsvColumn } from '../../lib/csv.js';
 import { findDuplicateLeads } from '../../lib/duplicates.js';
 import { findNextActivity } from '../../lib/next-activity.js';
 import { orgDayBounds } from '../../lib/org-time.js';
+import { resolveDateRangeFilter } from '../../lib/date-range-filter.js';
 import { buildLeadScoreInput } from '../ai/context/lead-score-context.js';
 import { boostOpportunities, computeRulesScore } from '../ai/leadScore/rules.js';
 import { notifyAssignment } from '../notifications/notifications.service.js';
@@ -282,6 +283,8 @@ async function buildLeadsWhere(ctx: RequestContext, query: ListLeadsQuery): Prom
   const and: Prisma.LeadWhereInput[] = [];
   if (query.priorityBand) and.push(priorityBandWhere(query.priorityBand));
   if (query.quick) and.push(await quickFilterWhere(ctx, query.quick));
+  // D196: a picked day is that whole day in the organisation's time zone, both ends inclusive.
+  const createdAt = await resolveDateRangeFilter(ctx, query.createdFrom, query.createdTo);
   return {
     ...scoped(ctx),
     ...(and.length > 0 ? { AND: and } : {}),
@@ -290,14 +293,7 @@ async function buildLeadsWhere(ctx: RequestContext, query: ListLeadsQuery): Prom
     ...(query.sourceId ? { sourceId: query.sourceId } : {}),
     ...(query.ownerId ? { ownerId: query.ownerId } : {}),
     ...(query.priority ? { priority: query.priority } : {}),
-    ...(query.createdFrom || query.createdTo
-      ? {
-          createdAt: {
-            ...(query.createdFrom ? { gte: new Date(query.createdFrom) } : {}),
-            ...(query.createdTo ? { lte: new Date(query.createdTo) } : {}),
-          },
-        }
-      : {}),
+    ...(createdAt ? { createdAt } : {}),
     ...(query.q
       ? {
           OR: [

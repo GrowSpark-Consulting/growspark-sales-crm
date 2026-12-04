@@ -305,6 +305,21 @@ describe("Leads list: summary strip, quick filters, Score column and bulk scorin
     expect(calls.some((c) => c.url.includes("/api/v1/leads?") && c.url.includes("quick=GOING_COLD"))).toBe(true);
   });
 
+  it("D196: the Created range goes to the list, the summary and the CSV link as the picked days, not converted", async () => {
+    currentSearch = "createdFrom=2026-12-03&createdTo=2026-12-03";
+    const calls = stubFetch({ leads: [scored] });
+    renderWithClient(<LeadsPageClient />);
+    await waitFor(() => expect(calls.some((c) => c.url.includes("/ai/leads/summary"))).toBe(true));
+    const list = calls.find((c) => c.url.includes("/api/v1/leads?"))!.url;
+    const summary = calls.find((c) => c.url.includes("/ai/leads/summary"))!.url;
+    const csv = screen.getByRole("link", { name: /Download CSV/ }).getAttribute("href")!;
+    for (const url of [list, summary, csv]) {
+      expect(url).toContain("createdFrom=2026-12-03");
+      expect(url).toContain("createdTo=2026-12-03");
+      expect(url).not.toMatch(/created(From|To)=2026-12-0\dT/);
+    }
+  });
+
   it("quick filter chips show counts and set ?quick= (and clear the band)", async () => {
     currentSearch = "priorityBand=HOT";
     stubFetch({ leads: [scored] });

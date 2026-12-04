@@ -58,6 +58,29 @@ export function orgDateBounds(date: string, timeZone: string): InstantBounds {
   return orgCalendarDayBounds(Number(match[1]), Number(match[2]), Number(match[3]), timeZone);
 }
 
+/** True for a calendar date (YYYY-MM-DD), false for anything else (such as an ISO instant). */
+export function isCalendarDate(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
+/**
+ * Where a date-range filter starts (D196): a calendar date starts at
+ * 00:00:00.000 local time in `timeZone`; an instant is used as is.
+ */
+export function rangeStartInstant(value: string, timeZone: string): Date {
+  return isCalendarDate(value) ? orgDateBounds(value, timeZone).start : new Date(value);
+}
+
+/**
+ * Where a date-range filter ends, inclusive (D196): a calendar date ends at
+ * 23:59:59.999 local time in `timeZone` (the next local midnight less one
+ * millisecond; timestamps are stored to the millisecond); an instant is used
+ * as is.
+ */
+export function rangeEndInstant(value: string, timeZone: string): Date {
+  return isCalendarDate(value) ? new Date(orgDateBounds(value, timeZone).end.getTime() - 1) : new Date(value);
+}
+
 /** The UTC instant of a local time on an organisation calendar date (YYYY-MM-DD), e.g. 10:00 for a suggested task. */
 export function orgDateTimeToUtc(date: string, hour: number, minute: number, timeZone: string): Date {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);

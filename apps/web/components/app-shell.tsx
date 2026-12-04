@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -105,6 +106,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const isAdmin = me?.user.role === "ADMIN";
 
+  // From md up the main area is the page's scroll container (D194), so the
+  // router's own scroll-to-top on navigation (which moves the window) does not
+  // reach it: a new route starts at the top here. Query-string changes
+  // (filters, tabs, search) keep the position. Below md this is a no-op.
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0, left: 0 });
+  }, [pathname]);
+
   async function handleLogout() {
     try {
       await apiPost("/api/v1/auth/logout");
@@ -122,15 +132,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="flex min-h-svh">
-      <aside className="flex w-(--sidebar-width) shrink-0 flex-col bg-sidebar px-3 py-4">
+    // D194: from md up, the shell is exactly one viewport tall and the
+    // sidebar and the main area each scroll on their own, so the sidebar and
+    // the top bar never move with the page. Below md the layout is unchanged
+    // (the page scrolls as before; the sidebar is not mobile-responsive yet).
+    <div className="flex min-h-svh md:h-svh md:overflow-hidden" data-testid="app-shell">
+      <aside
+        data-testid="app-sidebar"
+        className="gs-sidebar-scroll flex w-(--sidebar-width) shrink-0 flex-col bg-sidebar px-3 py-4 md:h-full md:overflow-y-auto md:overscroll-contain"
+      >
         <div className="mb-5 flex items-center gap-2 px-2 text-[15px] font-semibold text-sidebar-foreground">
           <span className="grid size-7 shrink-0 place-items-center rounded-md bg-product-sales text-[13px] font-semibold text-surface">
             S
           </span>
           Sales &amp; CRM
         </div>
-        <nav className="flex flex-col gap-1">
+        <nav className="flex shrink-0 flex-col gap-1">
           <NavItem href="/" active={pathname === "/"} icon={Home}>
             Home
           </NavItem>
@@ -186,7 +203,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </NavItem>
         </nav>
       </aside>
-      <div className="flex flex-1 flex-col">
+      <div className="flex flex-1 flex-col md:min-w-0">
         <header className="flex h-(--topbar-height) shrink-0 items-center justify-between gap-4 border-b border-line bg-surface px-6">
           <h1 className="h1 shrink-0">{pageTitle(pathname)}</h1>
           <div className="flex flex-1 items-center justify-end gap-2">
@@ -231,7 +248,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
         {/* Extra bottom padding so the floating assistant launcher (D148) never sits over a page's last controls. */}
-        <main className="flex-1 bg-background p-6 pb-24">{children}</main>
+        <main ref={mainRef} data-testid="app-main" className="flex-1 bg-background p-6 pb-24 md:min-h-0 md:overflow-y-auto">
+          {children}
+        </main>
       </div>
     </div>
   );

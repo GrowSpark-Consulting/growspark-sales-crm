@@ -9,7 +9,7 @@
  * allowlist hides anything unrecognised by default instead, which is the
  * direction a mistake should fail in for an Admin-only audit screen.
  */
-const ALLOWED_METADATA_KEYS = new Set([
+export const ALLOWED_METADATA_KEYS: ReadonlySet<string> = new Set([
   'type',
   'changedFields',
   'name',

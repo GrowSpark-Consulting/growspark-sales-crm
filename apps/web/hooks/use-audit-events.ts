@@ -5,9 +5,10 @@ import { apiGet } from "@/lib/api-client";
 export interface AuditEventsListParams {
   page: number;
   pageSize: number;
-  action?: string;
-  entityType?: string;
+  /** Plain-words search (D193); the API matches labels, actor, record id and details. */
+  q?: string;
   actorId?: string;
+  /** Calendar days (YYYY-MM-DD) as picked; the API reads them as whole days in the organisation's time zone (D196). */
   from?: string;
   to?: string;
 }
@@ -21,8 +22,7 @@ function buildQuery(params: AuditEventsListParams): string {
   const searchParams = new URLSearchParams();
   searchParams.set("page", String(params.page));
   searchParams.set("pageSize", String(params.pageSize));
-  if (params.action) searchParams.set("action", params.action);
-  if (params.entityType) searchParams.set("entityType", params.entityType);
+  if (params.q) searchParams.set("q", params.q);
   if (params.actorId) searchParams.set("actorId", params.actorId);
   if (params.from) searchParams.set("from", params.from);
   if (params.to) searchParams.set("to", params.to);

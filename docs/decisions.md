@@ -6740,3 +6740,192 @@ chooser (D115) and the WhatsApp link are unchanged.
 - The product-guide snapshot covers the prompt only up to the guide's
   heading, so it did not change; a new test checks that the guide places AI
   usage under Audit Log and not under Settings.
+
+## D193 — Audit log: one plain-words search box, matched on the server (2026-12-03)
+
+- **Problem**: the Activity tab had two free-text boxes (action, entity
+  type) that compared exactly against stored codes (`apiKey.created`,
+  `apiKey`), so "api keys" found nothing.
+- **One box**, "Search activity: person, record, action..." (the shared
+  `SearchInput`, 100 characters at most), replaces both. Typing settles for
+  300 ms (`AUDIT_SEARCH_DEBOUNCE_MS`) before the term goes to the URL as
+  `?q=`; Enter and the box's clear (x) apply at once. The box follows the
+  URL when it changes from outside (back/forward, a shared link, **Clear
+  search**) and is left alone while the URL only catches up with what was
+  typed. The actor and date filters, the tab parameter (D188) and the
+  pagination are unchanged; a new search goes back to page 1 like every
+  other filter (`useListUrlState`). With a search active the bar shows
+  "N results"; with no match the table says "No activity matches “…”" with
+  a **Clear search** button. The AI usage tab is untouched.
+- **One source of labels**: `packages/shared/src/audit-labels.ts`.
+  `AUDIT_ACTION_LABELS` (every one of the 67 action codes the API writes ->
+  the table's label: "Lead scored", "API key created", "Form submission
+  marked as spam"…) and `AUDIT_ENTITY_TYPE_LABELS` (stored type -> singular
+  and plural: `apiKey` -> "API key"/"API keys", `websiteSubmission` ->
+  "Form submission(s)"). The web's `auditActionLabel` was ad hoc (code split
+  on dots, so the table said "ApiKey created"); it and the Record column
+  ("Lead 01a1f761…", was "lead 01a1f761…") now use the shared functions,
+  and the API search resolves labels from the same table. An API test
+  reads every service file that writes audit rows and fails if an action
+  code has no label. Unknown codes still get a readable fallback.
+- **Matching** (`GET /api/v1/audit-events?q=`, `listAuditEventsQuerySchema.q`:
+  trimmed, at most 100 characters (422 above), blank = no search):
+  - The term is split into words on anything that is not a letter or digit
+    (spaces, `_`, `.`, `-`, `%`, `:` …), lower-cased; a leading "the" is
+    dropped; a trailing plural "s" is dropped from words of 4+ letters
+    (not "ss"); duplicates dropped; at most 8 words. Every word must match
+    (AND), in any order. So "api keys", "api key", "API-Keys", "api_key"
+    are the words `api` + `key`, and "apikey" is the one word `apikey`.
+  - Stored text is compared after lower-casing and removing ASCII spaces
+    and punctuation (`normalizeAuditText`, and the same rule in SQL as
+    `regexp_replace(lower(x), '[^a-z0-9\u0080-￿]+', '', 'g')`, the
+    pattern passed as a parameter), so `apiKey.created` reads
+    `apikeycreated` and contains both `api`+`key` and `apikey`. Matching
+    is partial (`strpos`), so a word without its plural "s" still finds the
+    plural.
+  - A word matches a row when it is in any of: the action code or its
+    label; the entity type, its singular or plural name; the actor's name
+    ("System" when there is no actor) or actor id; the record id; the
+    details, i.e. the **allowlisted** metadata keys and their values
+    (`ALLOWED_METADATA_KEYS`, now exported from `audit-metadata.ts`). A
+    metadata key the API hides is never searched, so a search cannot reveal
+    what the table would not show. Fields are joined with `|`, so one word
+    cannot match across two fields.
+  - Labels are resolved in TypeScript (`auditActionsMatching`,
+    `auditEntityTypesMatching`) into lists of codes passed as `text[]`
+    parameters; the rest is one parameterised `$queryRaw` (Prisma.sql, no
+    string concatenation of input) over `audit_events` left-joined to
+    `users` on id and organisation, filtered by organisation and by the
+    existing actor/date (and the API's still-supported `action`/
+    `entityType`) filters, ordered newest first, with an exact count. The
+    page's rows are then read with Prisma (scoped again) and returned in
+    the same shape as before, through the same metadata allowlist.
+  - **Wildcards**: no LIKE is used, and `%`/`_` are word separators, so a
+    term of only punctuation returns nothing (not everything), and
+    "%scored%" is just "scored".
+  - Permission (`audit:read`, Admin), organisation scoping, the response
+    shape and what is recorded are unchanged. No migration, no index; at
+    this volume (one organisation's audit rows, already narrowed by the
+    `(organization_id, created_at)` index) a scan with a regular expression
+    per row is fine. If an organisation's audit table grows into the
+    hundreds of thousands, a stored normalised column with a trigram index
+    would be the next step (that needs a migration).
+- Without `q` the list runs exactly as before (Prisma `findMany`).
+
+## D194 — The sidebar and top bar stay put; the main area scrolls (2026-12-03)
+
+- From the `md` breakpoint (768 px) up, the app shell is exactly one
+  viewport tall (`md:h-svh md:overflow-hidden`). The sidebar fills that
+  height and scrolls inside itself when a short window cannot fit every
+  item (`md:overflow-y-auto md:overscroll-contain`, nav `shrink-0`), with a
+  thin scrollbar in the sidebar's own colours (`.gs-sidebar-scroll`:
+  `scrollbar-width: thin`, thumb from `--on-sidebar-muted`, both themes).
+  The right column is `md:min-w-0`; the top bar is outside the scrolling
+  `<main>` (`md:min-h-0 md:overflow-y-auto`), so it never moves either.
+- A route change scrolls `<main>` to the top (`scrollTo({ top: 0, left: 0 })`
+  in an effect on the pathname): the router's own scroll-to-top moves the
+  window, which no longer scrolls. Query-string changes (filters, tabs,
+  search) keep the position, as before.
+- Wide content (the audit table's long Details column) now scrolls
+  sideways inside the table's own container instead of making the whole
+  page scroll sideways.
+- **Below md nothing changed**: no fixed height, the page scrolls as
+  before. The sidebar is still not mobile-responsive (known, left alone).
+- Overlays need nothing: the Aira launcher, welcome card, Aira and Draft
+  panels, dialogs, sheets and the global search dropdown are
+  `position: fixed`/absolute against the viewport with z-index 40–50, and
+  no ancestor sets a transform or filter. The launcher sits 1.5 rem from
+  the right edge, clear of `<main>`'s scrollbar.
+
+## D195 — D193–D194: where the build differs from the request (2026-12-03)
+
+- **The Record column shows an id, not a record name.** The table never
+  showed record names (it shows the type and a short id), and the audit
+  row stores no name, so the search matches the type's names and the id.
+  Showing record names would need a lookup per entity type, not asked for.
+- **Separators**: besides spaces, `_`, `.` and `-`, every other non-letter,
+  non-digit character also separates words (`:` from "type: TASK", `%`,
+  the "…" of a pasted short id). This is what makes wildcard characters
+  harmless without escaping: they never reach the query.
+- **Plural rule**: only a trailing "s" on words of 4+ letters, not "ss";
+  partial matching makes the stem still find the plural.
+- **Details keys are searchable too** (the table shows `key: value`), so an
+  intake event whose details show `apiKeyPrefix` also matches "api key".
+  The five spellings of "api keys" always return the same rows.
+- **The actor's id** is searched as well as the name, because the Actor
+  column falls back to a short id when the name is unknown.
+- The API keeps accepting the old exact `action` and `entityType`
+  parameters (an existing test and any old link still work); the web no
+  longer sends them, and an old `?action=` link is ignored by the page.
+- The fixed layout applies from `md` up only, so phones keep exactly the
+  old layout instead of risking clipped top-bar controls.
+- There is no user/bottom section in the sidebar today (the user menu is
+  in the top bar); the round "N" at the bottom left in dev is Next.js's dev
+  tools indicator, not part of the app.
+
+## D196 — Date-range filters: a picked day is the whole day in the organisation's time zone (2026-12-03)
+
+- **Bug**: the Audit log (From/To), Leads (Created from/to) and Form
+  submissions (Received from/to) turned the picked `yyyy-mm-dd` into an
+  instant in the browser with `new Date(day).toISOString()`, which reads a
+  bare date as **UTC midnight**. In Asia/Kolkata (UTC+5:30), "To 3 Dec"
+  therefore ended at 05:30 on 3 Dec, leaving out most of that day, and
+  "From 3 Dec" started at 05:30, leaving out its first five and a half
+  hours.
+- **Fix, on the server** (the rule Home and Reports already follow, D92):
+  the pages now send the day exactly as picked, and the API reads a
+  calendar date (`YYYY-MM-DD`) as that whole day in the **organisation's
+  time zone, read from its settings** (`organizations.timezone`;
+  Asia/Kolkata for this organisation, nothing hard-coded). "From" starts at
+  00:00:00.000 and "To" ends at 23:59:59.999 local time; both ends are
+  inclusive and converted to UTC for the query.
+  - `rangeStartInstant` / `rangeEndInstant` / `isCalendarDate` in
+    `apps/api/src/lib/org-time.ts`, built on the existing `orgDateBounds`,
+    so daylight saving is handled (a 23- or 25-hour day keeps its real
+    length).
+  - `resolveDateRangeFilter` in the new `apps/api/src/lib/date-range-filter.ts`
+    returns `{ gte, lte }` for Prisma. It reads the organisation's time zone
+    only when a calendar date is present (`organizationTimeZone`, 404 if
+    the organisation is missing, as in `resolveReportingRange`).
+  - Used by `audit.service.ts` (the list and the D193 search's raw query
+    take the same instants), `leads.service.ts` `buildLeadsWhere` (so the
+    Leads list, its CSV export and the summary strip all follow it) and
+    `enquiries.service.ts`.
+- **Parameter**: `dateRangeBoundQueryParam` in
+  `packages/shared/src/common.ts` accepts a calendar date or an exact ISO
+  instant in UTC (with `Z`). It is used by audit `from`/`to`, leads
+  `createdFrom`/`createdTo` and enquiries `receivedFrom`/`receivedTo`. An
+  instant is still used as is: the assistant's lead tools send instants,
+  and existing tests and links keep working. An impossible date
+  (`2026-02-30`) or a non-date is refused with 422.
+- Audit `from`/`to` used to be `z.coerce.date()`, which accepted anything
+  `Date` can parse (and read a bare date as UTC midnight). They now take
+  the same parameter as the other lists, so other formats (for example a
+  time without `Z`) get 422. Nothing sent those.
+- Timestamps are stored to the millisecond (`timestamptz(3)`), so
+  "up to 23:59:59.999" is exactly "before the next local midnight".
+- No migration, no index, no new dependency. No change to what is
+  recorded, to permissions or to organisation scoping.
+
+**Checked, not changed:**
+
+- **Tasks** (Due from/to): already inclusive (00:00:00.000 to
+  23:59:59.999), but in the **browser's** time zone, not the
+  organisation's. That is the same whenever they match (true for everyone
+  in this organisation today), so it does not share the bug. Moving it to
+  this rule would be small: send the day, and accept a calendar date in
+  `dueFrom`/`dueTo`.
+- **Reports and Home**: the custom range already follows this rule on the
+  server (D92). Their **"Last 30 days"** preset works out its dates in the
+  browser with `toISOString().slice(0, 10)`, which is the UTC date.
+  Between 00:00 and 05:30 IST that is still yesterday, so during those
+  hours the preset ends a day early and leaves out today. That is a
+  different bug from this one, so it is not changed here. The fix would be
+  to work the dates out in the organisation's time zone, or let the server
+  resolve the preset.
+- **Deals**: the list has no date-range filter.
+- **Quotations** (Issued from/to): calendar dates compared with a date
+  column (`issue_date`), so no time zone is involved, and both ends are
+  already inclusive.
+- **Form submissions** was not on the list to check, but it had exactly
+  the same code and bug, and the same fix applied safely, so it is fixed.

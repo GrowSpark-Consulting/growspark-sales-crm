@@ -153,6 +153,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* App shell (D194): the sidebar scrolls inside itself when a short window
+   cannot fit every item, with a thin scrollbar in the sidebar's own colours
+   (both themes repaint through the tokens). */
+.gs-sidebar-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--on-sidebar-muted) 45%, transparent) transparent;
+}
+
 /* AI lead scoring (D121): the primary "Score with AI" button gets a soft,
    theme-aware glow (design tokens only, so light and dark both repaint), and
    a scoring card shimmers while it waits. The reduced-motion rule below

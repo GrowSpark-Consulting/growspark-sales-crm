@@ -44,6 +44,16 @@ export function sortQuerySchema<T extends readonly [string, ...string[]]>(fields
     .optional();
 }
 
+/**
+ * One end of a list's date-range filter (D196): a calendar day
+ * (YYYY-MM-DD), which the API reads as that whole day in the organisation's
+ * time zone (a "from" starts at 00:00:00.000 and a "to" ends at
+ * 23:59:59.999 local time), or an exact UTC instant (ISO 8601 with Z), used
+ * as is. The pages send the day the person picked; the assistant's tools
+ * send instants.
+ */
+export const dateRangeBoundQueryParam = z.union([z.iso.date(), z.iso.datetime()]);
+
 /** A query-string boolean ("true"/"false") — z.coerce.boolean() is wrong here: Boolean("false") is true. */
 export const booleanQueryParam = z
   .enum(['true', 'false'])

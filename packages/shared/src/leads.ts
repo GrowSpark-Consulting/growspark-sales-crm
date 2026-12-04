@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { pageQuerySchema, paginationMetaSchema, sortQuerySchema, booleanQueryParam } from './common.js';
+import { pageQuerySchema, paginationMetaSchema, sortQuerySchema, booleanQueryParam, dateRangeBoundQueryParam } from './common.js';
 import { duplicateMatchSchema } from './duplicates.js';
 import { leadStatusSchema, openLeadStatusSchema } from './lead-statuses.js';
 import { prioritySchema } from './priorities.js';
@@ -123,8 +123,9 @@ export const listLeadsQuerySchema = pageQuerySchema.extend({
   /** AI Day 2 UI (D123): Needs attention / Going cold / Stale score quick filters. */
   quick: leadQuickFilterSchema.optional(),
   archived: booleanQueryParam.optional(),
-  createdFrom: z.iso.datetime().optional(),
-  createdTo: z.iso.datetime().optional(),
+  /** A calendar day is the whole day in the organisation's time zone, both ends inclusive (D196). */
+  createdFrom: dateRangeBoundQueryParam.optional(),
+  createdTo: dateRangeBoundQueryParam.optional(),
 });
 export type ListLeadsQuery = z.infer<typeof listLeadsQuerySchema>;
 

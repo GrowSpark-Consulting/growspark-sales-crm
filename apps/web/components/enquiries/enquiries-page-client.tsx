@@ -30,8 +30,9 @@ export function EnquiriesPageClient() {
     status,
     formType: formType || undefined,
     archived,
-    receivedFrom: receivedFrom ? new Date(receivedFrom).toISOString() : undefined,
-    receivedTo: receivedTo ? new Date(receivedTo).toISOString() : undefined,
+    // D196: the picked days go as they are; the API reads each as the whole day in the organisation's time zone.
+    receivedFrom: receivedFrom || undefined,
+    receivedTo: receivedTo || undefined,
     sort: `${sortField}:${sortDirection}`,
   });
 

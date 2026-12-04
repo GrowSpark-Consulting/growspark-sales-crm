@@ -131,7 +131,7 @@ export const GUIDE_MODULES: readonly GuideModule[] = [
     name: 'Audit Log',
     path: '/settings/audit-log',
     who: 'Admin only',
-    what: 'Who changed what and when (users, archives, conversions, deal outcomes, quotations, settings, imports, API keys, scores). Filter by action, record type, person and date. Never shows passwords or keys. A second tab, AI usage, shows AI calls by feature (today and last 7 days), failed or blocked calls, assistant ratings and the limits.',
+    what: 'Who changed what and when (users, archives, conversions, deal outcomes, quotations, settings, imports, API keys, scores). One search box finds events in plain words (an action like "lead scored", a record type like "API keys", a person, a record id or a detail such as "task"); every word must match. The person and date filters narrow it further. Never shows passwords or keys. A second tab, AI usage, shows AI calls by feature (today and last 7 days), failed or blocked calls, assistant ratings and the limits.',
     howTo: [],
   },
   {

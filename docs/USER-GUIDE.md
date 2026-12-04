@@ -524,7 +524,14 @@ Menu → **Settings**. Staff see only **My profile**. Admins also see an
 - **Audit log** (Admin only): a list of important actions (users,
   deactivations, archives, conversions, deal outcomes, quotations,
   settings, imports, API keys) with **When**, **Actor**, **Action**,
-  **Record**, **Details**. Filter by action, record type, person and date.
+  **Record**, **Details**. Type plain words in **Search activity** to find
+  events: an action ("lead scored"), a record type ("API keys", "form
+  submissions"), a person ("Demo Admin"), the start of a record id, or a
+  detail shown in the row ("task", "warm"). Every word must match, in any
+  order; capitals, spaces, dashes and a plural "s" do not matter. The
+  search runs as you pause typing (or on Enter), shows how many events
+  match, and stays in the address so the link can be shared. Narrow it
+  further by person and date. **Clear search** shows the full list again.
   It shows field names, never passwords or keys. A second tab, **AI usage**,
   shows how many AI calls each feature made today and in the last 7 days,
   how many failed or were blocked, the assistant's thumbs up and down, and

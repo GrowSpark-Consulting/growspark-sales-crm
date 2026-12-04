@@ -66,6 +66,8 @@ export function LeadsPageClient() {
   const [batchTarget, setBatchTarget] = useState<BatchTarget | null>(null);
   const batchRunning = batchTarget !== null;
   const archived = searchParams.get("archived") === "true";
+  // D196: the picked days go to the API as they are (list, export and summary); it reads each as the
+  // whole day in the organisation's time zone, both ends inclusive.
   const createdFrom = searchParams.get("createdFrom") ?? "";
   const createdTo = searchParams.get("createdTo") ?? "";
   const sortField = searchParams.get("sort")?.split(":")[0] ?? "createdAt";
@@ -82,8 +84,8 @@ export function LeadsPageClient() {
     priorityBand,
     quick,
     archived,
-    createdFrom: createdFrom ? new Date(createdFrom).toISOString() : undefined,
-    createdTo: createdTo ? new Date(createdTo).toISOString() : undefined,
+    createdFrom: createdFrom || undefined,
+    createdTo: createdTo || undefined,
     sort: `${sortField}:${sortDirection}`,
   });
   const { data: userOptions } = useUserOptions();
@@ -102,8 +104,8 @@ export function LeadsPageClient() {
     priorityBand,
     quick,
     archived,
-    createdFrom: createdFrom ? new Date(createdFrom).toISOString() : undefined,
-    createdTo: createdTo ? new Date(createdTo).toISOString() : undefined,
+    createdFrom: createdFrom || undefined,
+    createdTo: createdTo || undefined,
     sort: `${sortField}:${sortDirection}`,
   });
 
@@ -115,8 +117,8 @@ export function LeadsPageClient() {
     ownerId,
     priority,
     archived,
-    createdFrom: createdFrom ? new Date(createdFrom).toISOString() : undefined,
-    createdTo: createdTo ? new Date(createdTo).toISOString() : undefined,
+    createdFrom: createdFrom || undefined,
+    createdTo: createdTo || undefined,
   }).replace(/^\?/, "");
 
   const rows = listQuery.data?.data ?? [];
