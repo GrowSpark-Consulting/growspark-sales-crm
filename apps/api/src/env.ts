@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AI_RELAY_PATH, AI_RELAY_SECRET_MIN_LENGTH, cleanHandTypedSetting } from '@growspark/shared';
 import { checkDatabaseSchemaConsistency, checkLocalDatabaseHost } from './lib/database-config-guards.js';
 
 /**
@@ -48,21 +49,54 @@ const optionalBooleanFlagSchema = z
 const blankToUndefined = (value: unknown) => (typeof value === 'string' && value.trim() === '' ? undefined : value);
 
 /**
- * The Gemini key and model are typed by hand into Render's dashboard, which
- * keeps every character, unlike a .env file (Node's --env-file drops the
+ * The Gemini and relay settings are typed by hand into Render's dashboard,
+ * which keeps every character, unlike a .env file (Node's --env-file drops the
  * quotes and the spaces around a value). A space or quotes around the model
  * reach Gemini as part of the model id (HTTP 400 "unexpected model name
- * format"); quotes around the key make it "API key not valid" (D197). Neither
- * a model id nor a key ever contains either, so the outer spaces and one pair
- * of matching quotes are removed. Blank still means "not set".
+ * format"); quotes around the key make it "API key not valid" (D197). None of
+ * these values ever contains either, so the outer spaces and one pair of
+ * matching quotes are removed (shared with the web app's relay, D198). Blank
+ * still means "not set".
  */
-const handTypedValue = (value: unknown) => {
-  if (typeof value !== 'string') return value;
-  const trimmed = value.trim();
-  const quote = trimmed[0];
-  const quoted = trimmed.length >= 2 && (quote === '"' || quote === "'") && trimmed.endsWith(quote);
-  return blankToUndefined(quoted ? trimmed.slice(1, -1) : trimmed);
-};
+const handTypedValue = (value: unknown) => (typeof value === 'string' ? cleanHandTypedSetting(value) : value);
+
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * AI_RELAY_URL (D198): the web app's Gemini relay, e.g.
+ * https://<web app>/ai-relay. The SDK appends /v1/models/<model>:generateContent.
+ * The relay secret travels in a header, so plain http is refused except to
+ * this machine (local testing).
+ */
+const aiRelayUrlSchema = z.string().transform((value, ctx) => {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    ctx.addIssue({ code: 'custom', message: `AI_RELAY_URL must be a full URL, e.g. https://<web app>${AI_RELAY_PATH}` });
+    return z.NEVER;
+  }
+  if (!(url.protocol === 'https:' || (url.protocol === 'http:' && LOCAL_HOSTS.has(url.hostname)))) {
+    ctx.addIssue({ code: 'custom', message: 'AI_RELAY_URL must use https (plain http only for localhost)' });
+    return z.NEVER;
+  }
+  if (url.search || url.hash || url.username || url.password) {
+    ctx.addIssue({ code: 'custom', message: 'AI_RELAY_URL must not contain a query, a fragment or credentials' });
+    return z.NEVER;
+  }
+  const path = url.pathname.replace(/\/+$/, '');
+  if (!path.endsWith(AI_RELAY_PATH)) {
+    ctx.addIssue({ code: 'custom', message: `AI_RELAY_URL must end with ${AI_RELAY_PATH}, e.g. https://<web app>${AI_RELAY_PATH}` });
+    return z.NEVER;
+  }
+  return `${url.origin}${path}`;
+});
+
+/** AI_RELAY_SECRET (D198): sent as a header and compared by the relay, so visible ASCII only. */
+const aiRelaySecretSchema = z
+  .string()
+  .min(AI_RELAY_SECRET_MIN_LENGTH, `AI_RELAY_SECRET must be at least ${AI_RELAY_SECRET_MIN_LENGTH} characters`)
+  .regex(/^[\x21-\x7e]+$/, 'AI_RELAY_SECRET may only contain visible ASCII characters (no spaces)');
 
 const envSchema = z
   .object({
@@ -112,8 +146,22 @@ const envSchema = z
     AI_ORG_DAILY_LIMIT: z.preprocess(blankToUndefined, z.coerce.number().int().positive().default(400)),
     // D137: all AI calls of one organisation in the last 60 seconds (keeps us under Gemini's free 15 a minute).
     AI_ORG_MINUTE_LIMIT: z.preprocess(blankToUndefined, z.coerce.number().int().positive().default(12)),
+    // D198: with both set, Gemini calls go through the web app's relay
+    // (which holds the key); with neither, straight to Gemini as before.
+    AI_RELAY_URL: z.preprocess(handTypedValue, aiRelayUrlSchema.optional()),
+    AI_RELAY_SECRET: z.preprocess(handTypedValue, aiRelaySecretSchema.optional()),
   })
   .superRefine((value, ctx) => {
+    // One without the other is a half-done relay setup: refuse to start with
+    // a clear message rather than silently calling Gemini directly (D198).
+    if ((value.AI_RELAY_URL === undefined) !== (value.AI_RELAY_SECRET === undefined)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [value.AI_RELAY_URL === undefined ? 'AI_RELAY_URL' : 'AI_RELAY_SECRET'],
+        message: 'AI_RELAY_URL and AI_RELAY_SECRET must be set together, or both left unset',
+      });
+    }
+
     const schemaMismatch = checkDatabaseSchemaConsistency(value.DATABASE_URL, value.DATABASE_SCHEMA);
     if (schemaMismatch) {
       ctx.addIssue({ code: 'custom', path: ['DATABASE_SCHEMA'], message: schemaMismatch });

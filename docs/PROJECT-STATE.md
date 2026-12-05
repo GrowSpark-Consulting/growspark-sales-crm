@@ -2625,7 +2625,7 @@ skipping D3/D5, presumably reserved in the user's own roadmap).
 
 ## 14. Open questions and unverified items
 
-- **Staging AI outage (from the night of 2026-12-04): fix built, not pushed, cause on Render not yet confirmed (D197).** Every staging AI call got HTTP 400 from Gemini while the same commit, key and model work locally. Locally, only hand-typed Render values reproduce it: spaces or quotes around `GEMINI_MODEL` ("unexpected model name format"), now removed by `env.ts`, or a quoted, wrong or deleted `GEMINI_API_KEY` ("API key not valid"). Code can remove quotes, but a wrong key has to be corrected on Render. After the push, one AI call on staging writes a `gemini request failed` warn line with Gemini's own message; that line settles it.
+- **Staging AI outage (from the night of 2026-12-04): cause confirmed, relay built, not pushed (D197, D198).** D197's warn line (pushed in `2336c72`) showed Gemini refusing the Render API's Singapore region: 400 `FAILED_PRECONDITION` "User location is not supported for the API use". The relay on the web app (`/ai-relay`, D198) is tested locally end to end against real Gemini, but not on Vercel or Render. Still to do: the Vercel and Render environment variables in `docs/STAGING.md`, then one Aira question and one draft on staging. The Vercel project's function region must be one Gemini serves.
 - **Aira speed and fallback (D185–D187) are tested with the fake provider and jsdom only.** Not verified: real timing numbers (read the `assistant request timing` line in the API terminal after asking a question); that Gemini accepts `thinkingLevel: "minimal"` for the configured model (the adapter drops it on a 400 that names thinking); that Gemini actually returns several function calls in one turn after the new prompt line; how the Try again button looks in both themes. The "pill overlap" mentioned in the 2026-12-03 speed prompt was not identified (not described in the prompt).
 - **Aira upgrade (D178–D184) is tested with the fake provider and jsdom only.** Not verified: whether the real model reliably writes the `<answer_meta>` trailer (without it there is simply no table, chart or chips), picks a sensible display, and calls `propose_task` with the right due word for Hindi and Tamil phrasing; how the tables and charts look in both themes, at phone width and under reduced motion; the task card's native date and time inputs in dark mode; and voice recognition quality for hi-IN and ta-IN in real Chrome and Edge. Migration `20261203120000_add_assistant_feedback` is applied to `crm_test` only: `crm_dev` needs `pnpm db:migrate`, staging needs `pnpm staging:migrate` before the push (the new API writes the new table and `/ai/usage` reads it).
 - **Aira polish and Draft with Aira (D164–D177) have not been seen in a browser, and no real Gemini call has drafted in Tamil or Hindi, replied to a pasted message, or produced subject alternatives.** Component tests cover behaviour (radar and beacon schedule with fake timers, glow and border classes, filled antenna dot, welcome card size, pill, 20s and hover pause; the panel's header, modes, settings, context strip, subject chips, quick edits, reply bubbles, understood strip, loading, error and empty states, templates, Log as activity, Create task, keyboard, reduced motion, no hex colours). Not verified: how the glow, rings and beacon actually look on both canvases, the welcome card's tail position against the capsule, the native pill selects' open lists in dark mode (browser-dependent), the sheet on a phone, real Tamil/Hindi quality and whether the model keeps names and numbers exactly, and whether it reliably returns `altSubjects`, `understood` and `customerTone`. The 15s radar plus 45s beacon is more frequent than before: if it feels busy in daily use, the values are all in `RADAR`.
@@ -4769,3 +4769,45 @@ log just records that a session happened and what it covered.
 - Nothing committed or pushed; nothing run against staging; no `.env`
   read or edited (env loaded only by Node's `--env-file`); no dependency
   added; no migration.
+
+### 2026-12-05 (later) — Gemini relay on the web app for the Render API (D198)
+
+- **Cause confirmed**: after the push of `2336c72` (D197), the new warn line
+  showed Gemini refusing the Render API (Singapore) with 400
+  `FAILED_PRECONDITION` "User location is not supported for the API use".
+  It was not a hand-typed value. The user chose a relay on Vercel over
+  moving the API.
+- **Built**: the web app's `/ai-relay/[...path]` route (logic in
+  `lib/ai-relay.ts`): POST plus a shared secret (constant-time), only
+  `v1/models/<GEMINI_MODEL>:generateContent`, the key added on the web app,
+  Gemini's answer returned unchanged, `maxDuration` 60. The API's optional
+  `AI_RELAY_URL` and `AI_RELAY_SECRET` send the SDK there (with a
+  placeholder key and the version pinned); with neither set, behaviour is
+  as before; with only one, the API refuses to start. The relay contract
+  and `cleanHandTypedSetting` are in `packages/shared/src/ai-relay.ts`.
+  `docs/STAGING.md` lists the new Vercel and Render variables.
+- **Found on the way**: under `/api` the relay would be shadowed by the
+  `/api/:path*` rewrite (applied before dynamic routes), so it lives at
+  `/ai-relay`. `export const runtime` is refused with `cacheComponents`, and
+  only a real request to the dev server caught it (typecheck and unit tests
+  did not).
+- **Tests**: API `tests/ai/relay.test.ts` (new, 15: env, availability,
+  client options, the real SDK's requests in both modes via a fetch spy,
+  the SDK's env vars cannot move relayed calls, Gemini's 400 through the
+  relay logged with `via: 'relay'`); `tests/ai/provider-error-log.test.ts`
+  (`via` field). Web `tests/lib/ai-relay.test.ts` (new, 37: secret check,
+  every other method 401, nine disallowed paths, the query ignored, missing
+  settings, exact forwarding, unchanged answers and errors, 504, 502, hang
+  up, no key, secret or prompt in any log line, `maxDuration`, no
+  `runtime`).
+- **Verified locally** (nothing on staging): web production build of these
+  exact changes in the temporary worktree (`ƒ /ai-relay/[...path]`,
+  `maxDuration: 60` in `functions-config-manifest.json`). Dev server: the
+  relay answers 401 without the secret, and `/api/*` still reaches the API.
+  End to end with real Gemini, the API code with no key through `next start`
+  (PID 24052 started, stopped by PID, port 3199 free again): both calls
+  answered 200; a wrong secret gave 401 and a model mismatch gave 404, each
+  with a clear warn line.
+- Nothing committed or pushed; nothing run against staging; no `.env` read
+  or edited (keys loaded only by Node's `--env-file`); no dependency added;
+  no migration.

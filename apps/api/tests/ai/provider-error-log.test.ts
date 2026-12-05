@@ -73,6 +73,7 @@ describe('Gemini adapter: failed calls are logged', () => {
     expect(text).toBe('gemini request failed');
     expect(fields).toEqual({
       provider: 'gemini',
+      via: 'direct',
       model: 'm',
       gemini: { name: 'ApiError', httpStatus: 400, status: 'INVALID_ARGUMENT', message: expect.stringContaining('Invalid JSON payload') },
     });

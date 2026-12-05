@@ -539,3 +539,4 @@ export type {
   ScoreBatchResult,
   LeadQualityResponse,
 } from './lead-score.js';
+export { AI_RELAY_PATH, AI_RELAY_SECRET_HEADER, AI_RELAY_SECRET_MIN_LENGTH, AI_RELAY_GEMINI_API_VERSION, cleanHandTypedSetting } from './ai-relay.js';

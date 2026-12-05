@@ -286,6 +286,20 @@ table earlier in this file), with the exceptions noted:
 | `ALLOWED_ORIGINS` | Required | the real Vercel web app URL, e.g. `https://growspark-crm.vercel.app` (placeholder on the very first create — see "Order of operations") | **No** — this is the one value that is never a secret and never comes from this file; it's the Vercel URL |
 | `TRUST_PROXY` | Required | `false` | Yes |
 | `SESSION_TTL_DAYS` | Required | `7` | Yes |
+| `AI_ENABLED` | Required for AI | `true` | No: typed in Render |
+| `GEMINI_MODEL` | Required for AI | `gemini-3.5-flash-lite`: exactly the same as `GEMINI_MODEL` on Vercel | No: typed in Render |
+| `AI_RELAY_URL` | Required for AI on staging (D198) | the Vercel web app URL plus `/ai-relay`, e.g. `https://growspark-sales-crm-vert.vercel.app/ai-relay` | No: typed in Render |
+| `AI_RELAY_SECRET` | Required with `AI_RELAY_URL` | the same random secret as on Vercel, at least 32 characters, e.g. from `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"` | No: typed in Render |
+| `GEMINI_API_KEY` | **Not set**, now that the relay holds the key on Vercel | (none) | No |
+
+**Why the relay (D198)**: Gemini refuses requests from Render's Singapore
+region ("User location is not supported for the API use"). With
+`AI_RELAY_URL` and `AI_RELAY_SECRET` set, the API sends its Gemini requests
+to the web app's `/ai-relay` route on Vercel, which checks the secret, adds
+the key and forwards them. Set both or neither: with only one, the API
+refuses to start and says which one is missing. Leave the Google SDK's own
+variables (`GOOGLE_GENAI_*`, `GOOGLE_GEMINI_BASE_URL`, `GOOGLE_CLOUD_*`)
+unset.
 
 `PORT` is **not** in this list — Render assigns and injects its own, and
 `src/index.ts` already calls `app.listen(env.PORT, ...)`, which reads
@@ -381,8 +395,11 @@ Corepack at all.
 | --- | --- |
 | `ENABLE_EXPERIMENTAL_COREPACK` | `1` — required so Vercel's own build step honors the root `package.json`'s `"packageManager": "pnpm@11.10.0"` field; see the Corepack note above (D70) |
 | `API_INTERNAL_URL` | the real `growspark-crm-api` Render URL, e.g. `https://growspark-crm-api.onrender.com` (no trailing slash) |
+| `GEMINI_API_KEY` | the Gemini key from Google AI Studio; mark it **Sensitive**. The Gemini relay adds it to the API's requests (D198) |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite`: exactly the same as `GEMINI_MODEL` on Render. The relay forwards only this model |
+| `AI_RELAY_SECRET` | the same random secret as `AI_RELAY_SECRET` on Render, at least 32 characters; mark it **Sensitive** |
 
-Set both for the **Production** environment (the one that serves your
+Set these for the **Production** environment (the one that serves your
 `main`-branch deployment); leave Preview/Development unset unless you later
 want preview deployments to also reach the staging API or build with the
 same pinned pnpm version (recommended if you ever do use Preview

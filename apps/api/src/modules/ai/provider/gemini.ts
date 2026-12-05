@@ -1,4 +1,7 @@
+import type { GoogleGenAIOptions } from '@google/genai';
+import { AI_RELAY_GEMINI_API_VERSION, AI_RELAY_SECRET_HEADER } from '@growspark/shared';
 import { logger } from '../../../logger.js';
+import type { AiRelay } from '../config.js';
 import { AiError } from '../errors.js';
 import { parseModelJson } from './json.js';
 import type {
@@ -47,6 +50,8 @@ export interface GeminiProviderOptions {
   client: GeminiClientLike;
   model: string;
   timeoutMs: number;
+  /** How the client reaches Gemini, for the failure log: straight, or through the web app's relay (D198). */
+  via?: 'direct' | 'relay';
 }
 
 interface GeminiPart {
@@ -234,7 +239,7 @@ function parseTurn(response: GeminiResponseLike): ParsedTurn {
 }
 
 export function createGeminiProvider(options: GeminiProviderOptions): AiProvider {
-  const { client, model, timeoutMs } = options;
+  const { client, model, timeoutMs, via = 'direct' } = options;
   /** Set once a model refuses the thinking setting; later calls leave it out. */
   let thinkingRefused = false;
 
@@ -260,7 +265,7 @@ export function createGeminiProvider(options: GeminiProviderOptions): AiProvider
     } catch (err) {
       // Our own timeout (an AiError) has no Gemini response to report.
       if (!(err instanceof AiError)) {
-        logger.warn({ provider: 'gemini', model, gemini: geminiErrorDetails(err) }, 'gemini request failed');
+        logger.warn({ provider: 'gemini', via, model, gemini: geminiErrorDetails(err) }, 'gemini request failed');
       }
       if (params.config.thinkingConfig !== undefined && isThinkingRejection(err)) throw new ThinkingSettingRejected();
       throw mapGeminiError(err);
@@ -331,9 +336,48 @@ export function createGeminiProvider(options: GeminiProviderOptions): AiProvider
   };
 }
 
-/** The one place the SDK is imported. Only called when AI_PROVIDER=gemini and a key and model are set. */
-export async function loadGeminiProvider(options: { apiKey: string; model: string; timeoutMs: number }): Promise<AiProvider> {
+/**
+ * Sent as the key through the relay (D198). The SDK needs some key (without
+ * one it falls back to Google Cloud credentials); the relay ignores it and
+ * adds the real one, so the API never sends the real key.
+ */
+export const RELAY_PLACEHOLDER_KEY = 'relay-adds-the-key';
+
+/**
+ * The SDK client's settings. Direct: exactly as before D198, the key only.
+ * Through the relay: the relay's URL as the base (the SDK appends
+ * /v1/models/<model>:generateContent), the secret header, the placeholder
+ * key, and the API version and Gemini API (not Vertex AI) pinned, so none of
+ * the SDK's own environment variables can change where the calls go.
+ */
+export function geminiClientOptions(apiKey: string | undefined, relay: AiRelay | null): GoogleGenAIOptions {
+  if (!relay) {
+    // Never let the SDK fall back to a key or credentials of its own choosing.
+    if (!apiKey) throw new AiError('AI_DISABLED');
+    return { apiKey };
+  }
+  return {
+    apiKey: RELAY_PLACEHOLDER_KEY,
+    vertexai: false,
+    httpOptions: {
+      baseUrl: relay.url,
+      apiVersion: AI_RELAY_GEMINI_API_VERSION,
+      headers: { [AI_RELAY_SECRET_HEADER]: relay.secret },
+    },
+  };
+}
+
+/**
+ * The one place the SDK is imported. Only called when AI_PROVIDER=gemini, a
+ * model is set, and either a key or the relay (D198).
+ */
+export async function loadGeminiProvider(options: {
+  apiKey: string | undefined;
+  model: string;
+  timeoutMs: number;
+  relay: AiRelay | null;
+}): Promise<AiProvider> {
   const { GoogleGenAI } = await import('@google/genai');
-  const client = new GoogleGenAI({ apiKey: options.apiKey }) as unknown as GeminiClientLike;
-  return createGeminiProvider({ client, model: options.model, timeoutMs: options.timeoutMs });
+  const client = new GoogleGenAI(geminiClientOptions(options.apiKey, options.relay)) as unknown as GeminiClientLike;
+  return createGeminiProvider({ client, model: options.model, timeoutMs: options.timeoutMs, via: options.relay ? 'relay' : 'direct' });
 }

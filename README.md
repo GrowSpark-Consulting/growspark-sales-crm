@@ -348,8 +348,9 @@ lookups, which return exact, labelled totals per record type that match the
 list pages (D143, D144).
 
 **Turn it on (API, `apps/api/.env`):** all values are blank in
-`.env.example`; fill in your own. The key stays server-side and is never used
-by the web app.
+`.env.example`; fill in your own. The key stays server-side. It never
+reaches the browser; with the relay (below) it lives in the web app's server
+settings instead of the API's.
 
 | Variable | Meaning |
 | --- | --- |
@@ -359,6 +360,7 @@ by the web app.
 | `AI_TIMEOUT_MS` | Give up on one call after this long (default 20000). |
 | `AI_USER_HOURLY_LIMIT`, `AI_ORG_DAILY_LIMIT` | Our own caps, counted from the database (defaults 30 and 400). An assistant question only starts when there is room for 5 calls. |
 | `AI_ORG_MINUTE_LIMIT` | All AI calls of the organisation in any 60 seconds, every feature together (default 12). Over it: "AI is busy. Try again in a minute." (`AI_ORG_BUSY`). |
+| `AI_RELAY_URL`, `AI_RELAY_SECRET` | Optional, both or neither (D198). Set them where Gemini refuses the API's region (staging on Render). The API's Gemini calls then go to the web app's `/ai-relay` route, which holds `GEMINI_API_KEY`, `GEMINI_MODEL` and the same `AI_RELAY_SECRET` in its own server settings. Leave both unset locally: calls go straight to Gemini. |
 
 If the key or model is missing the API still starts; AI endpoints answer
 `AI_DISABLED` (503) and the AI buttons stay hidden.

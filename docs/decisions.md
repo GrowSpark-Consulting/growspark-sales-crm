@@ -6983,3 +6983,83 @@ chooser (D115) and the WhatsApp link are unchanged.
   one). Any of these set on Render changes where or how the calls go. They
   are not pinned in code, because none produced this 400; keep them unset
   on Render.
+
+## D198 — Gemini relay on the web app: the API's Gemini calls leave from Vercel, not Render Singapore (2026-12-05)
+
+- **Cause**: D197's new warn line (pushed in `2336c72`) showed Gemini
+  answering every call from the Render API (Singapore) with HTTP 400
+  `FAILED_PRECONDITION`, "User location is not supported for the API use."
+  (the user reports this as a known problem with Render's Singapore
+  addresses). D197's hand-typed-value theory was not the cause; its
+  trimming stays as harmless hygiene. The web app on Vercel is not refused.
+  The API is not moved (the user's decision).
+- **The relay** (`apps/web/app/ai-relay/[...path]/route.ts`, logic in
+  `apps/web/lib/ai-relay.ts`):
+  - POST only, with `x-ai-relay-secret` equal to the web app's
+    `AI_RELAY_SECRET`, compared in constant time (SHA-256 of both, then
+    `timingSafeEqual`). Anything else gets 401 with the same body, including
+    every other method and a missing or short (under 32 characters)
+    configured secret.
+  - Forwards only `v1/models/<GEMINI_MODEL>:generateContent`, to a URL built
+    from constants and the web app's own `GEMINI_MODEL`; nothing from the
+    request (path, query, headers) reaches Gemini's URL. Any other path is a
+    404 whose message names the expected model (only after the secret
+    check).
+  - Adds `GEMINI_API_KEY` itself and forwards none of the request's headers.
+    The body goes through byte for byte; Gemini's status, body and content
+    type come back unchanged (streamed), with `cache-control: no-store`.
+  - Its own errors use Gemini's shape (`{error:{code,message,status}}`,
+    message starting "AI relay:"), so the API's D197 warn line reads them:
+    500 when the key or model is missing on the web app, 504 when Gemini
+    takes more than 55 s, 502 when Gemini cannot be reached. It stops
+    waiting when the API hangs up.
+  - `maxDuration` 60 s: each relayed call is one Gemini request; the API
+    gives up after `AI_TIMEOUT_MS` (20 s by default) and the relay after 55
+    s. 60 s is within every Vercel plan's limit.
+  - Logs one line per refusal or failure, with the event and the status
+    only. Never the key, the secret or any body.
+- **Not under `/api`**: `next.config.ts` rewrites `/api/:path*` to the API.
+  A plain-array rewrite is applied after files but before dynamic routes
+  (Next.js docs, `rewrites.md`), so `/api/ai-relay/[...path]` would never be
+  reached. The relay is at `/ai-relay` (`AI_RELAY_PATH`). The web app has no
+  proxy or middleware, so nothing redirects the relay to the login page.
+- **No `export const runtime`**: with `cacheComponents` on, Next.js 16.4
+  refuses it ("Route segment config "runtime" is not compatible with
+  `nextConfig.cacheComponents`"); Node.js is the default anyway. A request
+  to the dev server found this; typecheck and the unit tests did not.
+  `preferredRegion` is deprecated in this version, so the relay runs in the
+  Vercel project's function region (Settings → Functions). That region must
+  be one Gemini serves; Vercel's default is Washington, D.C. (`iad1`).
+- **The API** (`AI_RELAY_URL`, `AI_RELAY_SECRET`, both optional):
+  - With both set, the SDK client gets the relay as its base URL, the
+    secret header, and a placeholder key (`relay-adds-the-key`; with no key
+    at all the SDK falls back to Google Cloud credentials). It also pins
+    `apiVersion: 'v1'` and `vertexai: false`, so the SDK's own environment
+    variables (D197) cannot move relayed calls elsewhere.
+  - With neither set, the client is exactly as before (`{ apiKey }`), so
+    local dev is unchanged.
+  - With only one set, the API refuses to start and names the missing one:
+    a half-done setup must not silently call Gemini directly. Render keeps
+    the previous deploy live when a new one fails to start.
+  - The URL must be https (plain http only to localhost) and end with
+    `/ai-relay`, with no query, fragment or credentials. The secret must be
+    at least 32 visible ASCII characters. Both get D197's hand-typed
+    cleaning.
+  - With the relay, the API needs no `GEMINI_API_KEY`: AI is available with
+    a model and either a key or the relay.
+  - The warn line gains `via: 'direct' | 'relay'`.
+- **Shared contract** (`packages/shared/src/ai-relay.ts`): `AI_RELAY_PATH`,
+  `AI_RELAY_SECRET_HEADER`, `AI_RELAY_SECRET_MIN_LENGTH`,
+  `AI_RELAY_GEMINI_API_VERSION`, and `cleanHandTypedSetting` (D197's
+  trimming and unquoting, now used by both apps).
+- **`GEMINI_MODEL` must be the same on both apps**. A mismatch is a 404 whose
+  message says so.
+- **Verified locally, nothing on staging**:
+  - The web app's production build lists `ƒ /ai-relay/[...path]`, with
+    `maxDuration: 60` in `functions-config-manifest.json`.
+  - On the dev server, a request without the secret gets the relay's 401
+    and `/api/*` still reaches the API.
+  - End to end with real Gemini: the API code with no key, through `next
+    start` (production build), the relay and Gemini. Both calls answered
+    200. A wrong secret gave 401 and a model mismatch gave 404, each with a
+    clear warn line.
