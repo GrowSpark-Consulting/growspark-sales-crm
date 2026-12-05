@@ -6929,3 +6929,57 @@ chooser (D115) and the WhatsApp link are unchanged.
   already inclusive.
 - **Form submissions** was not on the list to check, but it had exactly
   the same code and bug, and the same fix applied safely, so it is fixed.
+
+## D197 — Gemini key and model: hand-typed spaces and quotes removed, Gemini's own error logged (2026-12-05)
+
+- **Incident**: on staging, every AI call (Draft with Aira and the
+  assistant) failed on the first Gemini call with HTTP 400, logged as
+  `AI_PROVIDER_ERROR` / failure `other` ("AI is unavailable right now." in
+  the panel). The same commit (`988e0e4`, which is `origin/main`), key and
+  model worked locally. Our logs carried only the status, never Gemini's
+  message.
+- **Reproduced locally, no staging access**: `origin/main` in a separate
+  worktree, built with Render's exact build steps, run as `node
+  dist/...` with `NODE_ENV=production`, env loaded by Node's `--env-file`
+  from the local `apps/api/.env` in place, organisation and lead read
+  from the local database. Both calls answered 200. Then each value as
+  Render could pass it:
+  - model with a space before or after, or in quotes: **400** `*
+    GenerateContentRequest.model: unexpected model name format`;
+  - key in quotes, or a wrong or deleted key: **400** `API key not
+    valid. Please pass a valid API key.` (`API_KEY_INVALID`);
+  - harmless: a newline after the model (the URL parser drops it), a
+    space or newline around the key (`fetch` trims header values),
+    `GOOGLE_GENAI_API_VERSION=v1beta`;
+  - `GOOGLE_GENAI_USE_VERTEXAI=true` sends the call to Vertex AI instead
+    (403, not 400).
+- **Why the dashboard differs from `.env`**: Node's `--env-file` drops the
+  quotes and spaces around a value; Render's dashboard keeps every
+  character typed.
+- **Fix**: `src/env.ts` trims `GEMINI_API_KEY` and `GEMINI_MODEL` and
+  removes one pair of matching surrounding quotes (`handTypedValue`). A
+  blank value, or quotes with nothing inside, still means "not set" (AI
+  off). Nothing else is changed: an unmatched quote stays as typed, and
+  Gemini's rejection then shows in the log. A wrong key cannot be fixed in
+  code.
+- **Logging**: every failed Gemini call logs one `warn` line, `gemini
+  request failed`, with the model and Gemini's own error: HTTP status,
+  `error.status`, and `error.message` with anything shaped like a key
+  removed, capped at 600 characters (`geminiErrorDetails` in
+  `provider/gemini.ts`). Never the request, the prompt or the key. Our own
+  timeout is not logged there, as there is no Gemini response.
+- **Checked, not the cause**: `NODE_ENV=production` changes only cookies,
+  the log level (`info`, so `warn` lines show) and the local-database
+  guard. Nothing read from the database changes the request's shape: the
+  assistant reads the organisation's name, time zone and currency; the
+  draft reads the organisation, the user and the record. Saved templates
+  and assistant feedback never reach either request, and a missing table
+  fails as a 500, not as a Gemini 400.
+- **The SDK reads environment variables of its own**: `GOOGLE_GENAI_USE_VERTEXAI`,
+  `GOOGLE_GENAI_USE_ENTERPRISE`, `GOOGLE_GEMINI_BASE_URL`,
+  `GOOGLE_GENAI_API_VERSION`, `GOOGLE_VERTEX_BASE_URL`,
+  `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION` (and `GOOGLE_API_KEY`
+  or `GEMINI_API_KEY`, but only when no key is passed; we always pass
+  one). Any of these set on Render changes where or how the calls go. They
+  are not pinned in code, because none produced this 400; keep them unset
+  on Render.

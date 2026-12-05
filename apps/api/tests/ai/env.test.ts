@@ -43,6 +43,47 @@ describe('AI environment variables', () => {
     expect(off.success && off.data.AI_ENABLED).toBe(false);
   });
 
+  it('removes the spaces and one pair of quotes typed by hand around the key and model (D197)', () => {
+    // Each of these reached Gemini as-is before D197: a 400 on every AI call.
+    const typed = [
+      'gemini-3.5-flash-lite ',
+      ' gemini-3.5-flash-lite',
+      '\tgemini-3.5-flash-lite\r\n',
+      ' gemini-3.5-flash-lite ', // a no-break space, as pasted from a chat or document
+      '"gemini-3.5-flash-lite"',
+      "'gemini-3.5-flash-lite'",
+      ' " gemini-3.5-flash-lite " ',
+    ];
+    for (const value of typed) {
+      const result = parseEnv({ ...base, GEMINI_MODEL: value, GEMINI_API_KEY: value.replace('gemini-3.5-flash-lite', 'AIza-test-key') });
+      expect(result.success, JSON.stringify(value)).toBe(true);
+      if (!result.success) return;
+      expect(result.data.GEMINI_MODEL, JSON.stringify(value)).toBe('gemini-3.5-flash-lite');
+      expect(result.data.GEMINI_API_KEY, JSON.stringify(value)).toBe('AIza-test-key');
+    }
+  });
+
+  it('quotes or spaces with nothing inside still mean "not set", so AI is off rather than broken', () => {
+    for (const value of ['""', "''", ' " " ', '   ', '\n']) {
+      const result = parseEnv({ ...base, GEMINI_MODEL: value, GEMINI_API_KEY: value });
+      expect(result.success, JSON.stringify(value)).toBe(true);
+      if (!result.success) return;
+      expect(result.data.GEMINI_MODEL, JSON.stringify(value)).toBeUndefined();
+      expect(result.data.GEMINI_API_KEY, JSON.stringify(value)).toBeUndefined();
+    }
+  });
+
+  it('leaves everything else exactly as typed: a lone or unmatched quote, a models/ prefix', () => {
+    const parsed = (value: string) => {
+      const result = parseEnv({ ...base, GEMINI_MODEL: value });
+      return result.success ? result.data.GEMINI_MODEL : 'parse failed';
+    };
+    expect(parsed('"gemini-3.5-flash-lite')).toBe('"gemini-3.5-flash-lite');
+    expect(parsed(`"gemini-3.5-flash-lite'`)).toBe(`"gemini-3.5-flash-lite'`);
+    expect(parsed('"')).toBe('"');
+    expect(parsed('models/gemini-3.5-flash-lite')).toBe('models/gemini-3.5-flash-lite');
+  });
+
   it('AI_ORG_MINUTE_LIMIT defaults to 12 and must be a positive whole number (D137)', () => {
     const blank = parseEnv({ ...base, AI_ORG_MINUTE_LIMIT: '' });
     expect(blank.success && blank.data.AI_ORG_MINUTE_LIMIT).toBe(12);

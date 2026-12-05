@@ -47,6 +47,23 @@ const optionalBooleanFlagSchema = z
  */
 const blankToUndefined = (value: unknown) => (typeof value === 'string' && value.trim() === '' ? undefined : value);
 
+/**
+ * The Gemini key and model are typed by hand into Render's dashboard, which
+ * keeps every character, unlike a .env file (Node's --env-file drops the
+ * quotes and the spaces around a value). A space or quotes around the model
+ * reach Gemini as part of the model id (HTTP 400 "unexpected model name
+ * format"); quotes around the key make it "API key not valid" (D197). Neither
+ * a model id nor a key ever contains either, so the outer spaces and one pair
+ * of matching quotes are removed. Blank still means "not set".
+ */
+const handTypedValue = (value: unknown) => {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  const quote = trimmed[0];
+  const quoted = trimmed.length >= 2 && (quote === '"' || quote === "'") && trimmed.endsWith(quote);
+  return blankToUndefined(quoted ? trimmed.slice(1, -1) : trimmed);
+};
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -88,8 +105,8 @@ const envSchema = z
     // "AI features" section. AI is off unless AI_ENABLED is exactly "true".
     AI_ENABLED: z.preprocess(blankToUndefined, z.enum(['true', 'false']).default('false')).transform((v) => v === 'true'),
     AI_PROVIDER: z.preprocess(blankToUndefined, z.enum(['gemini', 'fake']).default('gemini')),
-    GEMINI_API_KEY: z.preprocess(blankToUndefined, z.string().min(1).optional()),
-    GEMINI_MODEL: z.preprocess(blankToUndefined, z.string().min(1).optional()),
+    GEMINI_API_KEY: z.preprocess(handTypedValue, z.string().trim().min(1).optional()),
+    GEMINI_MODEL: z.preprocess(handTypedValue, z.string().trim().min(1).optional()),
     AI_TIMEOUT_MS: z.preprocess(blankToUndefined, z.coerce.number().int().positive().default(20000)),
     AI_USER_HOURLY_LIMIT: z.preprocess(blankToUndefined, z.coerce.number().int().positive().default(30)),
     AI_ORG_DAILY_LIMIT: z.preprocess(blankToUndefined, z.coerce.number().int().positive().default(400)),

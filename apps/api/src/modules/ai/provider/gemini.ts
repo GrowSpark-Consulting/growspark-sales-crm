@@ -1,3 +1,4 @@
+import { logger } from '../../../logger.js';
 import { AiError } from '../errors.js';
 import { parseModelJson } from './json.js';
 import type {
@@ -80,6 +81,58 @@ function isThinkingRejection(err: unknown): boolean {
   const e = (err ?? {}) as { status?: unknown; code?: unknown; message?: unknown };
   const status = typeof e.status === 'number' ? e.status : typeof e.code === 'number' ? e.code : undefined;
   return (status === 400 || e.status === 'INVALID_ARGUMENT') && typeof e.message === 'string' && /thinking/i.test(e.message);
+}
+
+/** What we log about a failed Gemini call: Gemini's own error status and message, nothing from the request. */
+export interface GeminiErrorDetails {
+  /** HTTP status of the response (the SDK's ApiError.status), when there was one. */
+  httpStatus?: number;
+  /** Gemini's error.status, e.g. "INVALID_ARGUMENT". */
+  status?: string;
+  /** Gemini's error.message, scrubbed and capped. */
+  message?: string;
+  /** The thrown error's class name, e.g. "ApiError", "AbortError", "TypeError". */
+  name?: string;
+}
+
+const LOGGED_MESSAGE_MAX = 600;
+
+/** Removes anything shaped like a Google API key (also as a URL parameter), then caps the length. */
+function scrub(text: string): string {
+  const cleaned = text.replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED]').replace(/([?&]key=)[^&\s"]+/gi, '$1[REDACTED]');
+  return cleaned.length > LOGGED_MESSAGE_MAX ? `${cleaned.slice(0, LOGGED_MESSAGE_MAX)}…` : cleaned;
+}
+
+/**
+ * Reads Gemini's error response out of what the SDK threw. The SDK's ApiError
+ * carries the HTTP status in `status` and the response body, as JSON text
+ * (`{"error":{"code","message","status"}}`), in `message`. Anything else is
+ * reported by its own message. Only these few fields are returned: never the
+ * request, the prompt or the key.
+ */
+export function geminiErrorDetails(err: unknown): GeminiErrorDetails {
+  const e = (err ?? {}) as { status?: unknown; code?: unknown; message?: unknown; name?: unknown };
+  const details: GeminiErrorDetails = {};
+  if (typeof e.name === 'string' && e.name !== '') details.name = e.name;
+  const httpStatus = typeof e.status === 'number' ? e.status : typeof e.code === 'number' ? e.code : undefined;
+  if (httpStatus !== undefined) details.httpStatus = httpStatus;
+  if (typeof e.status === 'string') details.status = e.status;
+  if (typeof e.message !== 'string' || e.message === '') return details;
+  let body: unknown;
+  try {
+    body = JSON.parse(e.message);
+  } catch {
+    body = undefined;
+  }
+  const inner = body && typeof body === 'object' ? (body as { error?: unknown }).error : undefined;
+  if (inner && typeof inner === 'object') {
+    const { status, message } = inner as { status?: unknown; message?: unknown };
+    if (typeof status === 'string' && status !== '') details.status = status;
+    if (typeof message === 'string' && message !== '') details.message = scrub(message);
+  } else {
+    details.message = scrub(e.message);
+  }
+  return details;
 }
 
 /** Maps anything the SDK throws to one of our codes. Never includes the prompt or the key. */
@@ -205,6 +258,10 @@ export function createGeminiProvider(options: GeminiProviderOptions): AiProvider
     try {
       return await Promise.race([request, timeout]);
     } catch (err) {
+      // Our own timeout (an AiError) has no Gemini response to report.
+      if (!(err instanceof AiError)) {
+        logger.warn({ provider: 'gemini', model, gemini: geminiErrorDetails(err) }, 'gemini request failed');
+      }
       if (params.config.thinkingConfig !== undefined && isThinkingRejection(err)) throw new ThinkingSettingRejected();
       throw mapGeminiError(err);
     } finally {

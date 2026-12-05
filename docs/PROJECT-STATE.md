@@ -2625,6 +2625,7 @@ skipping D3/D5, presumably reserved in the user's own roadmap).
 
 ## 14. Open questions and unverified items
 
+- **Staging AI outage (from the night of 2026-12-04): fix built, not pushed, cause on Render not yet confirmed (D197).** Every staging AI call got HTTP 400 from Gemini while the same commit, key and model work locally. Locally, only hand-typed Render values reproduce it: spaces or quotes around `GEMINI_MODEL` ("unexpected model name format"), now removed by `env.ts`, or a quoted, wrong or deleted `GEMINI_API_KEY` ("API key not valid"). Code can remove quotes, but a wrong key has to be corrected on Render. After the push, one AI call on staging writes a `gemini request failed` warn line with Gemini's own message; that line settles it.
 - **Aira speed and fallback (D185–D187) are tested with the fake provider and jsdom only.** Not verified: real timing numbers (read the `assistant request timing` line in the API terminal after asking a question); that Gemini accepts `thinkingLevel: "minimal"` for the configured model (the adapter drops it on a 400 that names thinking); that Gemini actually returns several function calls in one turn after the new prompt line; how the Try again button looks in both themes. The "pill overlap" mentioned in the 2026-12-03 speed prompt was not identified (not described in the prompt).
 - **Aira upgrade (D178–D184) is tested with the fake provider and jsdom only.** Not verified: whether the real model reliably writes the `<answer_meta>` trailer (without it there is simply no table, chart or chips), picks a sensible display, and calls `propose_task` with the right due word for Hindi and Tamil phrasing; how the tables and charts look in both themes, at phone width and under reduced motion; the task card's native date and time inputs in dark mode; and voice recognition quality for hi-IN and ta-IN in real Chrome and Edge. Migration `20261203120000_add_assistant_feedback` is applied to `crm_test` only: `crm_dev` needs `pnpm db:migrate`, staging needs `pnpm staging:migrate` before the push (the new API writes the new table and `/ai/usage` reads it).
 - **Aira polish and Draft with Aira (D164–D177) have not been seen in a browser, and no real Gemini call has drafted in Tamil or Hindi, replied to a pasted message, or produced subject alternatives.** Component tests cover behaviour (radar and beacon schedule with fake timers, glow and border classes, filled antenna dot, welcome card size, pill, 20s and hover pause; the panel's header, modes, settings, context strip, subject chips, quick edits, reply bubbles, understood strip, loading, error and empty states, templates, Log as activity, Create task, keyboard, reduced motion, no hex colours). Not verified: how the glow, rings and beacon actually look on both canvases, the welcome card's tail position against the capsule, the native pill selects' open lists in dark mode (browser-dependent), the sheet on a phone, real Tamil/Hindi quality and whether the model keeps names and numbers exactly, and whether it reliably returns `altSubjects`, `understood` and `customerTone`. The 15s radar plus 45s beacon is more frequent than before: if it feels busy in daily use, the values are all in `RADAR`.
@@ -4732,3 +4733,39 @@ log just records that a session happened and what it covered.
   run's output was saved on a rerun (`date-range-leads-failure-run1.log`).
 - Nothing committed or pushed; nothing run against staging; no `.env` read
   or edited; no dependency added; no migration.
+
+### 2026-12-05 — staging AI 400: Gemini's error logged, hand-typed key and model cleaned (D197)
+
+- **Reported**: on staging, Aira and Draft with Aira both failed on the
+  first Gemini call with HTTP 400 (`AI_PROVIDER_ERROR`, failure `other`)
+  since the night of 2026-12-04. The Render env vars had been re-entered
+  by hand.
+- **Git**: `main` = `origin/main` = `988e0e4` (as of the 13:15 fetch);
+  nothing is only local except this session's uncommitted work. Not
+  recorded anywhere in the repo: whether `pnpm staging:migrate` was run
+  for `20261130120000_add_lead_ai_score`,
+  `20261202120000_add_email_templates` and
+  `20261203120000_add_assistant_feedback` (each entry only says it is
+  needed before the push).
+- **Reproduced**: a worktree of `origin/main`
+  (`D:/GrowSpark/growspark-sales-crm-origin-main`, left in place) built
+  with Render's build steps, run with `NODE_ENV=production`, both calls 200
+  locally. Matrix of Render-style values and Gemini's exact answers in
+  D197. The user confirmed AI works locally.
+- **Built**: kept the previous session's uncommitted logging
+  (`geminiErrorDetails` and a `gemini request failed` warn line in
+  `provider/gemini.ts`, tests in `tests/ai/provider-error-log.test.ts`);
+  `env.ts` trims `GEMINI_API_KEY` and `GEMINI_MODEL` and removes one pair
+  of matching surrounding quotes.
+- **Tests**: `tests/ai/provider-error-log.test.ts` (new, 6);
+  `tests/ai/env.test.ts` (+3). The two new D197 behaviour tests fail on
+  `origin/main` and pass with the fix. Live check through the fixed code:
+  model with a space, model in quotes and key in quotes all answer 200; a
+  wrong key gives one warn line with "API key not valid", no key or prompt.
+- **Verification**: `pnpm test`: **apps/api 1159/1159 (126 files)**, up
+  from 1150/125; **apps/web 603/603 (53 files)**; first run
+  (`d197-full-test-run1.log` in the session scratchpad). `pnpm typecheck`
+  clean; `pnpm lint` 0 errors (the same 3 old warnings).
+- Nothing committed or pushed; nothing run against staging; no `.env`
+  read or edited (env loaded only by Node's `--env-file`); no dependency
+  added; no migration.
